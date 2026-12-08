@@ -1,7 +1,7 @@
 /* SAMAE Urussanga – ETA 1 • telas (base: entrada, PIN, início do turno, painel, reservação) */
 'use strict';
 
-const VERSAO = '1.0.1';
+const VERSAO = '1.0.2';
 const App = { sujo: false, salvarAtual: null, pin: '', pin1: '', etapaPin: 1, ultimoUso: Date.now() };
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));

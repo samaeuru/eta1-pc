@@ -1,4 +1,4 @@
-/* SAMAE Urussanga – ETA 1 • administração (quadros aprovados): senha da chefia, equipe, rastreabilidade, horas, escala, desempenho, fim do mês, cópia */
+/* SAMAE Urussanga – ETA 1 • administração (quadros aprovados): senha da administração, equipe, rastreabilidade, horas, escala, desempenho, fim do mês, cópia */
 'use strict';
 
 App.adminAte = 0;
@@ -16,7 +16,7 @@ const celT = (v, st, al = 'center', pad = '7px 4px', extra = '') => `<span style
 const T_CAB = 'background:#EAF2FF;color:#003D90;font-weight:800', T_LIN = 'background:#FFFFFF;color:#1B2A44;font-weight:600', T_SEL = 'background:#F2F7FF;color:#1B2A44;font-weight:800', T_TOT = 'background:#E3F1E8;color:#14512B;font-weight:800';
 const btPdf = (txt) => `<button type="button" data-acao="imprimir" style="${KS.btPri};font-size:17px">${txt}</button>`;
 
-/* ---------- senha da chefia ---------- */
+/* ---------- senha da administração ---------- */
 function checksSenha(v, v2) {
   const it = [[v.length === 10, `${v.length} de 10 caracteres`], [/[A-Za-z]/.test(v), 'letras'], [/\d/.test(v), 'números']];
   if (v2 !== undefined) it.push([v.length > 0 && v === v2, 'iguais']);
@@ -29,10 +29,10 @@ ROTAS.adminsenha = {
   html() {
     if (adminOk()) { setTimeout(() => ir('#/admin'), 0); return ''; }
     const criar = !Chefia.criada(); const bl = Chefia.bloqueadaAte(); const volta = Sessao.atual() && !Equipe.ehLab(Sessao.atual().nome) ? '#/painel' : '#/login';
-    return kTela(kCab(criar ? 'Administração – criar a senha da chefia' : 'Administração – acesso da chefia', '🔒 Exclusivo da chefia', { voltar: volta }),
+    return kTela(kCab(criar ? 'Administração – criar a senha' : 'Administração – acesso', '🔒 Acesso restrito', { voltar: volta }),
       `<main class="pc-1col" style="flex:1;padding:60px 90px;display:flex;flex-direction:column;gap:18px">
     <section style="background:#FFFFFF;border-radius:16px;padding:28px 30px;display:flex;flex-direction:column;gap:16px">
-      <h2 style="margin:0;font-size:22px;font-weight:800;color:#003D90">${criar ? 'Criar a senha da chefia' : 'Senha da chefia'}</h2>
+      <h2 style="margin:0;font-size:22px;font-weight:800;color:#003D90">${criar ? 'Criar a senha da administração' : 'Senha da administração'}</h2>
       ${campoSenha('s1', '10 caracteres – letras e números')}
       ${criar ? campoSenha('s2', 'Digite de novo') : ''}
       <div id="schk" style="display:flex;gap:16px;flex-wrap:wrap;font-size:14px;font-weight:700"></div>
@@ -56,7 +56,7 @@ ROTAS.adminrec = {
     App.recCod = Chefia.codigo(); App.recOk = false;
     const inp = 'height:58px;box-sizing:border-box;border-radius:12px;border:3px solid #003D90;padding:0 16px;font-family:Inter,sans-serif;font-size:22px;font-weight:800;letter-spacing:4px;color:#1B2A44;width:100%;background:#FFFFFF';
     const c = App.recCod;
-    return kTela(kCab('Recuperar a senha da chefia', '🔒 Exclusivo da chefia', { voltar: '#/adminsenha' }),
+    return kTela(kCab('Recuperar a senha da administração', '🔒 Acesso restrito', { voltar: '#/adminsenha' }),
       `<main style="flex:1;padding:40px 90px;display:flex;flex-direction:column;gap:16px">
     <section style="background:#FFFFFF;border-radius:16px;padding:24px 28px;display:flex;flex-direction:column;gap:14px">
       <h2 style="margin:0;font-size:18px;font-weight:800;color:#003D90">1. CÓDIGO DE RECUPERAÇÃO</h2>
@@ -64,7 +64,7 @@ ROTAS.adminrec = {
       <span id="rchk" style="font-size:14px;font-weight:700;color:#4A5A73">○ digite o código</span>
     </section>
     <section style="background:#FFFFFF;border-radius:16px;padding:24px 28px;display:flex;flex-direction:column;gap:14px">
-      <h2 style="margin:0;font-size:18px;font-weight:800;color:#003D90">2. NOVA SENHA DA CHEFIA</h2>
+      <h2 style="margin:0;font-size:18px;font-weight:800;color:#003D90">2. NOVA SENHA DA ADMINISTRAÇÃO</h2>
       <label style="${KS.lab6}">10 caracteres – letras e números<input type="password" id="s1" maxlength="10" autocomplete="off" style="${inp}"></label>
       <label style="${KS.lab6}">Digite de novo<input type="password" id="s2" maxlength="10" autocomplete="off" style="${inp}"></label>
       <div id="schk" style="display:flex;gap:16px;flex-wrap:wrap;font-size:14px;font-weight:700"></div>
@@ -98,14 +98,14 @@ async function criarSenha(modo) {
   if (!Chefia.valida(a)) return avisar('A senha precisa ter exatamente 10 caracteres, com letras E números (sem espaços ou símbolos).');
   if (a !== b) return avisar('As duas senhas não são iguais.');
   const cod = await Chefia.definir(a, modo === 'rec' ? App.recCod : undefined); await S.setKV('chefiaBloq', null);
-  await S.registrar('admin', 'Chefia', modo === 'rec' ? 'senha da chefia trocada com o código de recuperação' : modo === 'troca' ? 'senha da chefia trocada' : 'senha da chefia criada');
+  await S.registrar('admin', 'Administração', modo === 'rec' ? 'senha da administração trocada com o código de recuperação' : modo === 'troca' ? 'senha da administração trocada' : 'senha da administração criada');
   if (modo !== 'rec') await mostrarCodigo(cod);
   renovarAdmin(); App.adminDesde = U.agoraISO(); ir('#/admin');
 }
 async function entrarAdmin() {
   if (Chefia.bloqueadaAte()) return;
-  if (await Chefia.conferir($('#s1').value)) { await S.setKV('chefiaErros', 0); await S.registrar('admin', 'Chefia', 'entrou na Administração'); renovarAdmin(); App.adminDesde = U.agoraISO(); return ir('#/admin'); }
-  const n = (S.kv.chefiaErros || 0) + 1; await S.setKV('chefiaErros', n); await S.registrar('admin', '', `senha da chefia errada (${n}ª tentativa)`);
+  if (await Chefia.conferir($('#s1').value)) { await S.setKV('chefiaErros', 0); await S.registrar('admin', 'Administração', 'entrou na Administração'); renovarAdmin(); App.adminDesde = U.agoraISO(); return ir('#/admin'); }
+  const n = (S.kv.chefiaErros || 0) + 1; await S.setKV('chefiaErros', n); await S.registrar('admin', '', `senha da administração errada (${n}ª tentativa)`);
   if (n >= 5) { await S.setKV('chefiaBloq', { ate: U.addHoras(U.agoraISO(), 0.25) }); await S.setKV('chefiaErros', 0); return render(); }
   const m = $('#smsg'); m.hidden = false; m.textContent = `Senha não confere (${n} de 5).`; $('#s1').value = ''; $('#schk').innerHTML = checksSenha('');
 }
@@ -123,7 +123,7 @@ const IC = {
 };
 const ADM = [['equipe', 'Equipe', 'servidores, posições do MENU e situação do PIN'], ['rastro', 'Rastreabilidade', 'acessos, pontualidade e ocorrências por servidor'], ['horasadm', 'Horas adicionais', 'controle por servidor e mês • resumo consolidado'],
   ['escala', 'Horários sem operador', 'escala do mês • horas previstas sem cobertura'], ['desempenho', 'Desempenho dos servidores', 'indicadores objetivos • classificação do mês e do ano'], ['fimmes', 'Fim do mês', 'conferir e exportar as fichas'],
-  ['copia', 'Cópia de segurança', `salvar e restaurar todos os dados do ${APAR}`], ['trocasenha', 'Trocar a senha da chefia', 'nova senha e novo código de recuperação']];
+  ['copia', 'Cópia de segurança', `salvar e restaurar todos os dados do ${APAR}`], ['trocasenha', 'Trocar a senha da administração', 'nova senha e novo código de recuperação']];
 ROTAS.admin = {
   html(sub, ...args) {
     if (!adminOk()) { setTimeout(() => ir('#/adminsenha'), 0); return ''; }
@@ -193,20 +193,20 @@ async function salvarNomeEquipe() {
     if (todos.includes(nome) && nome !== ant) return avisar('Este nome já está cadastrado.');
     if (i >= 0) lab[i] = { ...lab[i], nome }; else lab.push({ nome, ativo: true });
     if (ant && ant !== nome && S.kv.pins[ant]) { S.kv.pins[nome] = S.kv.pins[ant]; delete S.kv.pins[ant]; await S.setKV('pins', S.kv.pins); }
-    await S.setKV('lab', lab); await S.registrar('admin', 'Chefia', `laboratório: ${ant ? `${ant} → ${nome}` : `incluído ${nome}`}`);
+    await S.setKV('lab', lab); await S.registrar('admin', 'Administração', `laboratório: ${ant ? `${ant} → ${nome}` : `incluído ${nome}`}`);
   } else {
     const eq = S.kv.equipe.map((e) => ({ ...e })); const i = Number(k); const ant = eq[i].nome;
     if (todos.includes(nome) && nome !== ant) return avisar('Este nome já está cadastrado.');
     eq[i].nome = nome; if (!ant) eq[i].ativo = true;
     if (ant && ant !== nome && S.kv.pins[ant]) { S.kv.pins[nome] = S.kv.pins[ant]; delete S.kv.pins[ant]; await S.setKV('pins', S.kv.pins); }
-    await S.setKV('equipe', eq); await S.registrar('admin', 'Chefia', `equipe pos. ${eq[i].pos}: ${ant || '— vaga —'} → ${nome}`);
+    await S.setKV('equipe', eq); await S.registrar('admin', 'Administração', `equipe pos. ${eq[i].pos}: ${ant || '— vaga —'} → ${nome}`);
   }
   toast('Equipe salva.'); ir('#/admin/equipe');
 }
 async function alternarAtivo() {
   const { modo, k } = App.eqEd;
-  if (modo === 'lab') { const lab = S.kv.lab.slice(); const e = lab[Number(k)]; e.ativo = !e.ativo; await S.setKV('lab', lab); await S.registrar('admin', 'Chefia', `laboratório: ${e.nome} ${e.ativo ? 'ativado' : 'desativado'}`); }
-  else { const eq = S.kv.equipe.map((e) => ({ ...e })); const e = eq[Number(k)]; e.ativo = !e.ativo; await S.setKV('equipe', eq); await S.registrar('admin', 'Chefia', `equipe pos. ${e.pos}: ${e.nome} ${e.ativo ? 'ativado' : 'desativado'}`); }
+  if (modo === 'lab') { const lab = S.kv.lab.slice(); const e = lab[Number(k)]; e.ativo = !e.ativo; await S.setKV('lab', lab); await S.registrar('admin', 'Administração', `laboratório: ${e.nome} ${e.ativo ? 'ativado' : 'desativado'}`); }
+  else { const eq = S.kv.equipe.map((e) => ({ ...e })); const e = eq[Number(k)]; e.ativo = !e.ativo; await S.setKV('equipe', eq); await S.registrar('admin', 'Administração', `equipe pos. ${e.pos}: ${e.nome} ${e.ativo ? 'ativado' : 'desativado'}`); }
   render();
 }
 
@@ -457,7 +457,7 @@ function desempenho(nome, de, ate) {
     rot: `${rot} de ${ts.length} turnos com ciência da rotina no início e entrega da ETA conferida`,
     ent: `${ent} de ${ts.length} sem pendência, sem lacuna e com 6 h ou mais (ou justificado)${entFal.length ? ` • ${entFal.slice(0, 4).join(', ')}` : ''}`,
     proc: pObr ? `${pOk} de ${pObr} – contagem de sábado ${sabOk} de ${sabObr} no prazo; aviso de troca de vazão respondido ${vzOk} de ${vzObr}` : 'sem procedimentos cobrados no período',
-    cond: confs ? `${confs} conduta${confs > 1 ? 's' : ''} irregular${confs > 1 ? 'es' : ''} confirmada${confs > 1 ? 's' : ''} pela chefia: −25 cada • indícios não confirmados não descontam` : 'nenhuma conduta irregular confirmada • indícios não confirmados não descontam',
+    cond: confs ? `${confs} conduta${confs > 1 ? 's' : ''} irregular${confs > 1 ? 'es' : ''} confirmada${confs > 1 ? 's' : ''} pela administração: −25 cada • indícios não confirmados não descontam` : 'nenhuma conduta irregular confirmada • indícios não confirmados não descontam',
   } };
 }
 const FAIXA = (n) => (n >= 90 ? ['Excelente', '#E3F1E8', '#14512B'] : n >= 80 ? ['Bom', '#EAF2FF', '#003D90'] : n >= 70 ? ['Regular', '#FFF1D6', '#7A4B00'] : ['Abaixo do esperado', '#FDE8E7', '#B42318']);
@@ -489,9 +489,9 @@ ADMR.desempenho = {
       ${IND.map(([k, n]) => `<div style="display:grid;grid-template-columns:140px 40px 58px minmax(0,1fr);gap:8px;align-items:baseline;padding:5px 0;border-bottom:1px solid #EEF2F7;font-size:13.5px"><b>${n}</b><span style="font-weight:800;color:${corInd(r.ind[k])}">${r.ind[k]}</span><span style="color:#4A5A73;font-size:12px">peso ${PESOS[k]}</span><span>${E(r.det[k])}</span></div>`).join('')}
     </section>
     <section style="background:#FFFFFF;border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:6px">
-      <h2 style="margin:0;font-size:15px;font-weight:800;color:#003D90">AVALIAÇÃO DA CHEFIA – SEPARADA DA NOTA OBJETIVA <span style="font-size:12px;font-weight:600;color:#4A5A73">1 a 5, com descrição de cada nível</span></h2>
+      <h2 style="margin:0;font-size:15px;font-weight:800;color:#003D90">AVALIAÇÃO COMPLEMENTAR – SEPARADA DA NOTA OBJETIVA <span style="font-size:12px;font-weight:600;color:#4A5A73">1 a 5, com descrição de cada nível</span></h2>
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px">${crit.map(([k, n]) => `<label style="border:2px solid #DCE3EE;border-radius:10px;padding:6px 10px;display:flex;flex-direction:column;gap:2px"><span style="font-size:12px;font-weight:700;color:#4A5A73">${n}</span><select data-aval="${k}" style="border:0;padding:0;font-family:Inter,sans-serif;font-size:20px;font-weight:800;color:#1B2A44;background:transparent;appearance:none;-webkit-appearance:none">${['—', '1 – insuficiente', '2 – precisa melhorar', '3 – adequado', '4 – bom', '5 – excelente'].map((t, i) => `<option value="${i || ''}"${String(av[k] || '') === String(i || '') ? ' selected' : ''}>${i ? t : '—'}</option>`).join('')}</select></label>`).join('')}</div>
-      <label style="font-size:13px;display:flex;gap:6px;align-items:center">Justificativa da chefia:<input data-aval="just" value="${E(av.just || '')}" placeholder="escreva aqui" style="flex:1;border:0;border-bottom:1px solid #C9D6E8;font-family:Inter,sans-serif;font-size:13px;font-style:italic;padding:4px 0;color:#1B2A44"></label>
+      <label style="font-size:13px;display:flex;gap:6px;align-items:center">Justificativa:<input data-aval="just" value="${E(av.just || '')}" placeholder="escreva aqui" style="flex:1;border:0;border-bottom:1px solid #C9D6E8;font-family:Inter,sans-serif;font-size:13px;font-style:italic;padding:4px 0;color:#1B2A44"></label>
       <span style="font-size:13px;color:#4A5A73">Contestação do servidor: até ${U.fmtData(prazo)} • ${av.contest ? E(av.contest) : 'nenhuma registrada'}</span>
     </section>` : '';
     return kTela(admCab('Desempenho dos servidores'), `<main style="flex:1;padding:14px 24px;display:flex;flex-direction:column;gap:10px">
@@ -514,7 +514,7 @@ ADMR.desempenho = {
     $$('[data-aval]').forEach((el) => el.addEventListener('change', async () => {
       const nome = decodeURIComponent(sel || '') || (classificar(`${per}-01`, ultimoDia(per), 8)[0] || {}).nome; if (!nome) return;
       const all = { ...(S.kv.avalChefia || {}) }; const k = `${per}|${nome}`; const r = { ...(all[k] || {}) }; r[el.dataset.aval] = el.value; r.em = U.agoraISO(); all[k] = r;
-      await S.setKV('avalChefia', all); await S.registrar('admin', 'Chefia', `avaliação da chefia ${per} – ${nome}: ${el.dataset.aval} = ${el.value || '—'}`); toast('Avaliação salva.');
+      await S.setKV('avalChefia', all); await S.registrar('admin', 'Administração', `avaliação complementar ${per} – ${nome}: ${el.dataset.aval} = ${el.value || '—'}`); toast('Avaliação salva.');
     }));
   },
 };
@@ -624,13 +624,13 @@ ADMR.fimmes = {
 };
 async function gerarFicha(b) {
   const ano = Number(App.fm.mes.slice(0, 4)); b.disabled = true; const t = b.innerHTML; b.lastChild.textContent = 'Gerando as fichas…';
-  try { const op = await Ficha.gerar('oper', ano); const ql = await Ficha.gerar('qual', ano); App.fm.gerado = [op, ql]; await S.registrar('exportacao', 'Chefia', `${op.nome} + ${ql.nome} (${ano}) gerados`); $('#fmenvio').hidden = false; $('#fmenvio').scrollIntoView({ behavior: 'smooth' }); b.innerHTML = t.replace(/Gerar a ficha de/, '✓ Fichas geradas –'); }
+  try { const op = await Ficha.gerar('oper', ano); const ql = await Ficha.gerar('qual', ano); App.fm.gerado = [op, ql]; await S.registrar('exportacao', 'Administração', `${op.nome} + ${ql.nome} (${ano}) gerados`); $('#fmenvio').hidden = false; $('#fmenvio').scrollIntoView({ behavior: 'smooth' }); b.innerHTML = t.replace(/Gerar a ficha de/, '✓ Fichas geradas –'); }
   catch (e) { b.innerHTML = t; await avisar(window.MODO_DEMO ? 'Na demonstração as fichas não são geradas – os modelos da ficha só vêm no aplicativo instalado.' : `Erro ao gerar a ficha: ${e.message}`); }
   b.disabled = false;
 }
 async function enviarFicha(modo) {
   const g = App.fm.gerado; if (!g) return; const el = $('#fmmsg'); el.hidden = false; const nomes = g.map((x) => x.nome).join(' e ');
-  await S.registrar('exportacao', 'Chefia', `${nomes} – ${modo}`);
+  await S.registrar('exportacao', 'Administração', `${nomes} – ${modo}`);
   if (modo === 'baixar') { g.forEach((x) => baixar(x.blob, x.nome)); el.textContent = `${nomes} salvos em Downloads.`; }
   else if (modo === 'share') { const r = await compartilhar(g); el.textContent = r === 'ok' ? 'Enviado.' : r === 'cancelado' ? 'Cancelado.' : `${nomes} salvos em Downloads (este ${APAR} não compartilha planilha direto).`; }
   else { g.forEach((x) => baixar(x.blob, x.nome)); el.innerHTML = `${E(nomes)} salvos em Downloads. ${modo === 'email' ? `<a href="mailto:?subject=${encodeURIComponent(`Fichas ETA 1 – ${mesNome(App.fm.mes)}`)}">Abrir o e-mail</a> e anexar os arquivos.` : '<a href="whatsapp://send">Abrir o WhatsApp</a> e anexar em 📎 › Documento.'}`; }
@@ -658,7 +658,7 @@ async function fazerCopia(enviar) {
   const d = { app: 'SAMAE ETA 1', versao: VERSAO, aparelho: APAR, gerado: U.agoraISO(), kv: { ...S.kv, sessao: null }, m: S.m };
   const blob = new Blob([JSON.stringify(d)], { type: 'application/json' }); const nome = `COPIA_ETA1_${U.hoje()}.json`;
   if (enviar) await compartilhar([{ blob, nome }]); else baixar(blob, nome);
-  await S.setKV('ultimaCopia', U.agoraISO()); await S.registrar('admin', 'Chefia', 'cópia de segurança'); toast('Cópia gerada.'); render();
+  await S.setKV('ultimaCopia', U.agoraISO()); await S.registrar('admin', 'Administração', 'cópia de segurança'); toast('Cópia gerada.'); render();
 }
 async function restaurar() {
   const f = $('#arqcopia').files[0]; if (!f) return avisar('Escolha o arquivo da cópia.');
@@ -668,16 +668,16 @@ async function restaurar() {
   for (const l of LOJAS) await DB.limpar(l);
   for (const [k, v] of Object.entries(d.kv)) if (k !== 'sessao') await DB.put('kv', v, k);
   for (const [l, regs] of Object.entries(d.m)) for (const r of Object.values(regs)) await DB.put(l, r);
-  S.kv = {}; S.m = {}; await S.carregar(); await S.registrar('admin', 'Chefia', `cópia restaurada (${d.gerado})`); toast('Cópia restaurada.'); ir('#/admin');
+  S.kv = {}; S.m = {}; await S.carregar(); await S.registrar('admin', 'Administração', `cópia restaurada (${d.gerado})`); toast('Cópia restaurada.'); ir('#/admin');
 }
 
 /* ---------- trocar a senha ---------- */
 ADMR.trocasenha = {
   html() {
     const inp = (id, rot) => `<label style="${KS.lab6}">${rot}<input type="password" id="${id}" maxlength="10" autocomplete="off" style="height:58px;box-sizing:border-box;border-radius:12px;border:3px solid #003D90;padding:0 16px;font-family:Inter,sans-serif;font-size:22px;font-weight:800;letter-spacing:4px;color:#1B2A44;width:100%"></label>`;
-    return kTela(admCab('Trocar a senha da chefia'), `<main style="flex:1;padding:40px 90px;display:flex;flex-direction:column;gap:16px">
-    <section style="background:#FFFFFF;border-radius:16px;padding:24px 28px;display:flex;flex-direction:column;gap:14px"><h2 style="margin:0;font-size:18px;font-weight:800;color:#003D90">1. SENHA ATUAL</h2>${inp('s0', 'Senha atual da chefia')}</section>
-    <section style="background:#FFFFFF;border-radius:16px;padding:24px 28px;display:flex;flex-direction:column;gap:14px"><h2 style="margin:0;font-size:18px;font-weight:800;color:#003D90">2. NOVA SENHA DA CHEFIA</h2>${inp('s1', '10 caracteres – letras e números')}${inp('s2', 'Digite de novo')}<div id="schk" style="display:flex;gap:16px;flex-wrap:wrap;font-size:14px;font-weight:700"></div></section>
+    return kTela(admCab('Trocar a senha da administração'), `<main style="flex:1;padding:40px 90px;display:flex;flex-direction:column;gap:16px">
+    <section style="background:#FFFFFF;border-radius:16px;padding:24px 28px;display:flex;flex-direction:column;gap:14px"><h2 style="margin:0;font-size:18px;font-weight:800;color:#003D90">1. SENHA ATUAL</h2>${inp('s0', 'Senha atual da administração')}</section>
+    <section style="background:#FFFFFF;border-radius:16px;padding:24px 28px;display:flex;flex-direction:column;gap:14px"><h2 style="margin:0;font-size:18px;font-weight:800;color:#003D90">2. NOVA SENHA DA ADMINISTRAÇÃO</h2>${inp('s1', '10 caracteres – letras e números')}${inp('s2', 'Digite de novo')}<div id="schk" style="display:flex;gap:16px;flex-wrap:wrap;font-size:14px;font-weight:700"></div></section>
     <span style="font-size:14px;color:#7A4B00;background:#FFF8E6;border:3px solid #E0A100;border-radius:16px;padding:14px 20px;font-weight:700">3. Depois de trocar, o app mostra um NOVO código de recuperação – o anterior deixa de valer.</span>
   </main>`, kRod('#/admin', kBtPri('Trocar a senha', 'trocasenha')));
   },
@@ -694,16 +694,16 @@ document.addEventListener('click', async (ev) => {
   if (a === 'recsenha') return criarSenha('rec');
   if (a === 'entraadmin') return entrarAdmin();
   if (a === 'trocasenha') { if (!(await Chefia.conferir($('#s0').value))) return avisar('Senha atual não confere.'); return criarSenha('troca'); }
-  if (a === 'saiadm') { ev.preventDefault(); App.adminAte = 0; App.esc = null; await S.registrar('admin', 'Chefia', 'saiu da Administração'); const s = Sessao.atual(); return ir(s ? (Equipe.ehLab(s.nome) ? '#/qualidade' : '#/painel') : '#/login'); }
+  if (a === 'saiadm') { ev.preventDefault(); App.adminAte = 0; App.esc = null; await S.registrar('admin', 'Administração', 'saiu da Administração'); const s = Sessao.atual(); return ir(s ? (Equipe.ehLab(s.nome) ? '#/qualidade' : '#/painel') : '#/login'); }
   if (a === 'salvanome') return salvarNomeEquipe();
   if (a === 'ativa') return alternarAtivo();
-  if (a === 'apagapin') { if (await perguntar(`Apagar o PIN de ${b.dataset.nome}? Ele cria um novo no próximo acesso.`, [{ t: 'Voltar', v: false, cls: 'leve' }, { t: 'Apagar PIN', v: true, cls: 'verm' }])) { delete S.kv.pins[b.dataset.nome]; await S.setKV('pins', S.kv.pins); await S.registrar('admin', 'Chefia', `PIN apagado: ${b.dataset.nome}`); render(); } return; }
-  if (a === 'confcond') { const c = { ...(S.kv.condutas || {}) }; c[b.dataset.id] = U.agoraISO(); await S.setKV('condutas', c); await S.registrar('admin', 'Chefia', `conduta irregular confirmada: ${b.dataset.id}`); return render(); }
+  if (a === 'apagapin') { if (await perguntar(`Apagar o PIN de ${b.dataset.nome}? Ele cria um novo no próximo acesso.`, [{ t: 'Voltar', v: false, cls: 'leve' }, { t: 'Apagar PIN', v: true, cls: 'verm' }])) { delete S.kv.pins[b.dataset.nome]; await S.setKV('pins', S.kv.pins); await S.registrar('admin', 'Administração', `PIN apagado: ${b.dataset.nome}`); render(); } return; }
+  if (a === 'confcond') { const c = { ...(S.kv.condutas || {}) }; c[b.dataset.id] = U.agoraISO(); await S.setKV('condutas', c); await S.registrar('admin', 'Administração', `conduta irregular confirmada: ${b.dataset.id}`); return render(); }
   if (a === 'rstodos') { const r = App.rs; return ir(`#/admin/rastro/${r.nome === 'Todos' ? encodeURIComponent([...Equipe.ativos(), ...Equipe.lab()][0].nome) : 'Todos'}/${r.per}/${r.mostrar}${r.per === 'datas' ? `/${r.de}/${r.ate}` : ''}`); }
   if (a === 'escadd') { const q = $('#equando').value; const ini = $('#eini').value, fim = $('#efim').value; if (ini === fim) return avisar('"Das" e "Até" não podem ser iguais.'); if (q === 'data') { const d = $('#edata').value; if (!d) return avisar('Escolha a data.'); App.esc.datas.push({ data: d, ini, fim }); } else App.esc.regras.push({ dias: [Number(q)], ini, fim }); App.esc.mud = true; return render(); }
   if (a === 'escdel') { (b.dataset.t === 'd' ? App.esc.datas : App.esc.regras).splice(Number(b.dataset.i), 1); App.esc.mud = true; return render(); }
   if (a === 'esccopia') { const c = Escala.doMes(mesMais(App.esc.mes, -1)); App.esc.regras = JSON.parse(JSON.stringify(c.regras || [])); App.esc.datas = []; App.esc.mud = true; toast('Regras do mês anterior copiadas – confira e salve.'); return render(); }
-  if (a === 'escsalva') { const e = { ...S.kv.escala }; e.meses = { ...(e.meses || {}) }; e.meses[App.esc.mes] = { regras: App.esc.regras, datas: App.esc.datas }; await S.setKV('escala', e); await S.registrar('admin', 'Chefia', `escala de ${mesNome(App.esc.mes)} salva: ${[...App.esc.regras, ...App.esc.datas].map((r) => `${quandoTxt(r)} ${horarioTxt(r)}`).join('; ') || 'sem horários'}`); App.esc.mud = false; toast(`Escala de ${U.meses[Number(App.esc.mes.slice(5)) - 1]} salva.`); return render(); }
+  if (a === 'escsalva') { const e = { ...S.kv.escala }; e.meses = { ...(e.meses || {}) }; e.meses[App.esc.mes] = { regras: App.esc.regras, datas: App.esc.datas }; await S.setKV('escala', e); await S.registrar('admin', 'Administração', `escala de ${mesNome(App.esc.mes)} salva: ${[...App.esc.regras, ...App.esc.datas].map((r) => `${quandoTxt(r)} ${horarioTxt(r)}`).join('; ') || 'sem horários'}`); App.esc.mud = false; toast(`Escala de ${U.meses[Number(App.esc.mes.slice(5)) - 1]} salva.`); return render(); }
   if (a === 'gerarficha') return gerarFicha(b);
   if (a === 'enviar') return enviarFicha(b.dataset.m);
   if (a === 'copia') return fazerCopia(false);
