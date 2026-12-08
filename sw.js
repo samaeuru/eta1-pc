@@ -1,5 +1,5 @@
 /* funciona sem internet: guarda o aplicativo no computador e atualiza em segundo plano quando houver rede */
-const CACHE = 'samae-eta1-pc-v1.0.1';
+const CACHE = 'samae-eta1-pc-v1.0.2';
 const ARQS = ['./', 'index.html', 'app.css', 'config.js', 'manifest.webmanifest', 'js/jszip.min.js', 'js/core.js', 'js/telas.js', 'js/telas2.js', 'js/exportar.js', 'js/telas3.js',
   'img/logo.png', 'js/kit.js', 'fonts/inter-latin-400-normal.woff2', 'fonts/inter-latin-500-normal.woff2', 'fonts/inter-latin-600-normal.woff2', 'fonts/inter-latin-700-normal.woff2', 'fonts/inter-latin-800-normal.woff2', 'img/icone-192.png', 'img/icone-512.png', 'ficha/FICHAS_DIGITAIS_OPERACIONAL_ETA1.xlsx', 'ficha/FICHAS_DIGITAIS_QUALIDADE_ETAs.xlsx'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ARQS)).then(() => self.skipWaiting())); });
