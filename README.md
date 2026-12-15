@@ -4,8 +4,8 @@ Aplicativo de lançamentos da ETA 1 para o **computador da ETA** (monitor 21" Fu
 
 - Endereço: https://samaeuru.github.io/eta1-pc/
 - Abrir no Google Chrome › menu ⋮ › **Instalar ETA 1 PC** (fica como programa, funciona sem internet).
-- Mesmas funções e mesmas fichas (REV18) do aplicativo do tablet (https://samaeuru.github.io/eta1/).
+- Mesmas funções e mesmas fichas (REV18) do aplicativo do tablet (https://samaeuru.github.io/eta1-tablet/).
 - Os dados ficam só neste computador e **não se misturam** com os do tablet.
 - A cópia de segurança do tablet pode ser restaurada aqui (e vice-versa).
 
-Versão 1.0.2 – dezembro/2026.
+Versão 1.0.3 – dezembro/2026.

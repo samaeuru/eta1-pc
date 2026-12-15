@@ -15,7 +15,7 @@ input:focus,select:focus,textarea:focus{outline:3px solid #8FB4F0;outline-offset
 /* campos com erro (sobrepõe o estilo do quadro) */
 .erro{border-color:#B42318!important;background:#FDE8E7!important}
 #toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:#1B2A44;color:#fff;border-radius:14px;padding:14px 22px;font-size:17px;font-weight:700;z-index:60;max-width:90%;display:none;font-family:Inter,sans-serif}
-@media print{footer,[data-acao="imprimir"]{display:none!important}body{background:#FFFFFF}}
+
 /* ---------- versão para PC (1920 × 1080) ---------- */
 .pc #app{max-width:none;min-height:100vh}
 .pc-shell{display:grid;grid-template-columns:290px minmax(0,1fr);height:100vh}
@@ -31,3 +31,159 @@ input:focus,select:focus,textarea:focus{outline:3px solid #8FB4F0;outline-offset
 .pc .pc-tela footer>button:first-child,.pc .pc-solo footer>button:first-child{flex:0 0 260px!important}
 .pc main.pc-1col{column-count:1;max-width:820px;margin:0 auto!important;width:100%}
 .pc .pc-mt a{height:50px!important;font-size:16px!important;border-radius:7px!important}
+.pc main>.pc-col2{break-before:column}
+/* (10/12) Início do turno: quadro do TURNO (horas) no centro, no alto; ciência da rotina embaixo, na largura toda */
+.pc main>.pc-centro{width:64%!important;margin:0 auto 12px!important}
+.pc main>.pc-centro:empty{display:none}
+.pc #cxciente [style*="grid-auto-rows:82px"]{grid-auto-rows:47px!important}
+.t-avs>div:empty{display:none}
+.pc main>.t-avs{flex-direction:row!important;align-items:stretch}
+.pc main>.t-avs>div{flex:1 1 0;min-width:0}
+.pc main>.t-avs>div>*{height:100%;box-sizing:border-box}
+/* ===== PC – refinamento visual (só no computador; o tablet não muda) ===== */
+/* números alinhados (mesma largura para todos os algarismos) */
+.pc .pc-tela,.pc .pc-solo{font-variant-numeric:tabular-nums}
+/* escala tipográfica: piso de leitura em monitor (textos auxiliares menores sobem um degrau) */
+.pc .pc-tela main [style*="font-size:11px"],.pc .pc-solo main [style*="font-size:11px"]{font-size:12.5px!important}
+.pc .pc-tela main [style*="font-size:12px"],.pc .pc-solo main [style*="font-size:12px"]{font-size:13px!important}
+.pc .pc-tela main [style*="font-size:12.5px"],.pc .pc-solo main [style*="font-size:12.5px"]{font-size:13px!important}
+.pc .pc-tela main [style*="font-size:13px"],.pc .pc-solo main [style*="font-size:13px"]{font-size:14px!important}
+.pc .pc-tela main [style*="font-size:13.5px"],.pc .pc-solo main [style*="font-size:13.5px"]{font-size:14px!important}
+/* títulos de seção: mesmo peso e cor em todas as telas */
+.pc main h2[style*="letter-spacing"]{font-weight:800!important}
+/* cantos: cartões 12 px, controles 10 px */
+.pc main [style*="border-radius:14px"],.pc main [style*="border-radius:16px"],.pc main [style*="border-radius:18px"]{border-radius:12px!important}
+.pc main button[style*="border-radius:12px"],.pc main a[style*="border-radius:12px"],.pc main select[style*="border-radius:12px"],.pc main input[style*="border-radius:12px"]{border-radius:10px!important}
+/* cartões brancos: contorno fino e sombra discreta */
+.pc main [style*="background:#FFFFFF;border-radius:14px"],.pc main [style*="background:#FFFFFF;border-radius:12px"],.pc main [style*="background:#FFFFFF;border-radius:16px"]{box-shadow:0 0 0 1px #E2E8F1,0 1px 3px rgba(16,42,84,.06)}
+/* campos: altura e borda uniformes */
+.pc main input[style*="height:52px"]{height:48px!important;font-size:22px!important}
+.pc main select[style*="border:3px solid"]{border-width:2px!important}
+.pc main input:focus,.pc main select:focus,.pc main textarea:focus{outline:none;border-color:#1A55A8!important;box-shadow:0 0 0 3px rgba(26,85,168,.18)}
+/* botões de ação dentro das telas: alturas padronizadas */
+.pc main button[style*="height:72px"],.pc main button[style*="height:64px"],.pc main button[style*="height:60px"],.pc main button[style*="height:58px"],.pc main button[style*="height:56px"],.pc main a[style*="height:58px"],.pc main a[style*="height:56px"],.pc main a[style*="height:60px"]{height:50px!important}
+.pc main button[style*="height:54px"],.pc main button[style*="height:52px"],.pc main a[style*="height:52px"],.pc main a[style*="height:54px"]{height:46px!important}
+/* (15/12) as regras acima casam também com "min-height:NNpx" e travavam a altura (texto cortado antes do clique) */
+.pc main button[style*="min-height:"],.pc main a[style*="min-height:"]{height:auto!important}
+.pc main button,.pc main a[style*="cursor:pointer"],.pc main a[href][style*="border"]{transition:background-color .12s,border-color .12s,box-shadow .12s}
+.pc main button:hover{filter:brightness(.97)}
+/* tabelas: cabeçalho fixo de cor, linhas zebradas leves e passagem do mouse */
+.pc main table{border-collapse:collapse}
+.pc main table tbody tr:nth-child(even)>td{background-color:rgba(234,242,255,.35)}
+.pc main table tbody tr:hover>td{background-color:rgba(26,85,168,.07)}
+/* rodapé de ações: mais baixo e alinhado à direita */
+.pc .pc-tela footer,.pc .pc-solo footer{padding:12px 28px!important;box-shadow:0 -1px 0 #DCE3EE}
+.pc .pc-tela footer>button,.pc .pc-tela footer>a,.pc .pc-solo footer>button,.pc .pc-solo footer>a{height:52px!important;font-size:17px!important}
+/* espaço entre blocos e margens do conteúdo */
+.pc .pc-tela main:not(:has(.pc-mt)){padding:20px 28px!important}
+.pc .pc-tela main:not(:has(.pc-mt))>*{margin-bottom:16px!important}
+.pc .pc-tela main{column-gap:24px!important}
+/* cabeçalho das telas */
+.pc .pc-tela header,.pc .pc-solo header{box-shadow:0 1px 0 rgba(0,0,0,.08)}
+.pc .pc-tab>span{padding-top:3px!important;padding-bottom:3px!important}
+.pc main input[style*="height:40px"]{height:36px!important;font-size:18px!important}
+.pc main #desfazer:empty{display:none}
+.pc main select{max-width:100%;min-width:0}
+.pc main label>select{width:100%}
+.pc main label{min-width:0}
+/* telas mais estreitas que Full HD (ex.: 1366 ou 1600 px): uma coluna, sem espremer os quadros */
+@media (max-width:1679px){
+  .pc main{column-count:1!important}
+  .pc main>.pc-col2{break-before:auto}
+  .pc .pc-tela main:not(:has(.pc-mt))>*{max-width:1180px;margin-left:auto!important;margin-right:auto!important}
+}
+
+/* ===== relatórios em PDF (A4) ===== */
+#impressao{display:none}
+@page{size:A4 portrait;margin:12mm 13mm 14mm;@bottom-right{content:"Página " counter(page) " de " counter(pages);font-family:Inter,sans-serif;font-size:8pt;color:#5C6B82}}
+.imprimindo #impressao{display:block;position:absolute;left:0;top:0;width:184mm;background:#FFFFFF;z-index:-1}
+@media print{
+  html,body{background:#FFFFFF!important;width:auto!important;height:auto!important;overflow:visible!important}
+  body>*:not(#impressao){display:none!important}
+  #impressao{display:block!important;position:static!important;width:auto!important;z-index:auto!important}
+}
+#impressao{font-family:Inter,sans-serif;color:#1B2A44;font-size:9.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact;font-variant-numeric:tabular-nums}
+#impressao .imp-pag{width:100%;border-collapse:collapse}
+#impressao .imp-pag>thead>tr>td,#impressao .imp-pag>tbody>tr>td,#impressao .imp-pag>tfoot>tr>td{padding:0;border:0;background:none}
+#impressao .imp-cab{display:flex;align-items:center;gap:12px;padding:0 0 6px;margin-bottom:8px;border-bottom:2px solid #1D4F9C}
+#impressao .imp-cab img{height:15mm;width:auto}
+#impressao .imp-org{font-size:9.5pt;font-weight:800;color:#1D4F9C}
+#impressao .imp-set{font-size:8.5pt;color:#4A5A73}
+#impressao .imp-tit{margin:4px 0 8px;font-size:13pt;font-weight:800;text-align:center;letter-spacing:.3px;color:#1B2A44}
+#impressao .imp-ident{width:100%;border-collapse:collapse;margin:0 0 10px;font-size:9pt}
+#impressao .imp-ident th{background:#EAF1FB;border:1px solid #9FB0C7;padding:3px 6px;text-align:left;font-weight:700;color:#1B2A44}
+#impressao .imp-ident td{border:1px solid #9FB0C7;padding:4px 6px;font-weight:600}
+#impressao .imp-esp{height:12mm}
+#impressao .imp-rod{position:fixed;left:0;right:0;bottom:0;text-align:center;font-size:7.5pt;line-height:1.35;color:#1D4F9C;border-top:1.5px solid #1D4F9C;padding-top:3px;background:#FFFFFF}
+#impressao .imp-rod span{color:#7A8AA3}
+/* conteúdo copiado da tela: uma coluna, sem sombras, quadros com contorno e quebra de página organizada */
+#impressao .imp-corpo{display:flex!important;flex-direction:column!important;gap:8px!important;padding:0!important;column-count:1!important;width:100%}
+#impressao .imp-corpo>*{margin:0!important;max-width:none!important;break-inside:auto}
+#impressao .imp-corpo section{background:#FFFFFF!important;box-shadow:none!important;border:1px solid #C9D6E8!important;border-radius:6px!important;padding:8px 10px!important;break-inside:auto}
+#impressao .imp-corpo section[role="alert"]{border-width:2px!important}
+#impressao .imp-corpo h2{break-after:avoid;font-size:10pt!important;margin-top:0!important}
+#impressao .imp-corpo [style*="display:grid"]>*{break-inside:avoid}
+#impressao .imp-corpo [style*="font-size:26px"],#impressao .imp-corpo [style*="font-size:24px"],#impressao .imp-corpo [style*="font-size:22px"]{font-size:14pt!important}
+#impressao .imp-corpo [style*="font-size:16px"],#impressao .imp-corpo [style*="font-size:15px"],#impressao .imp-corpo [style*="font-size:17px"],#impressao .imp-corpo [style*="font-size:18px"]{font-size:10pt!important}
+#impressao .imp-corpo [style*="font-size:14px"]{font-size:9pt!important}
+#impressao .imp-corpo [style*="font-size:13px"],#impressao .imp-corpo [style*="font-size:12px"],#impressao .imp-corpo [style*="font-size:11px"]{font-size:8pt!important}
+#impressao .imp-corpo [style*="overflow:auto"],#impressao .imp-corpo [style*="overflow-y:auto"],#impressao .imp-corpo [style*="max-height"]{overflow:visible!important;max-height:none!important}
+#impressao .imp-corpo button{cursor:default;box-shadow:none!important;height:auto!important;min-height:24px;padding:2px 6px!important;font-size:9pt!important}
+#impressao .imp-corpo [style*="position:sticky"]{position:static!important}
+#impressao .imp-txt{border:1px solid #C9D6E8;border-radius:4px;padding:4px 6px;min-height:18px;white-space:pre-wrap}
+#impressao .imp-ass{margin-top:14px;break-inside:avoid}
+#impressao .imp-obs{display:flex;flex-direction:column;gap:12px;font-size:9pt;margin-bottom:26px}
+#impressao .imp-obs span{display:block;border-bottom:1px solid #9FB0C7;height:12px}
+#impressao .imp-linha{width:80mm;margin:0 auto;border-top:1px solid #1B2A44}
+#impressao .imp-nome{text-align:center;font-weight:700;margin-top:3px}
+#impressao .imp-cargo{text-align:center;font-size:8.5pt;color:#4A5A73}
+#impressao .pc-col2{break-before:auto!important}
+#impressao .imp-corpo [style*="text-overflow"],#impressao .imp-corpo [style*="white-space:nowrap"]{white-space:normal!important;text-overflow:clip!important;overflow:visible!important;overflow-wrap:normal;font-size:7.5pt!important}
+/* ===== relatórios consolidados (tela e PDF) ===== */
+.rel h2{font-size:14px;font-weight:800;color:#003D90;letter-spacing:.4px;margin:14px 0 6px;padding-bottom:3px;border-bottom:2px solid #DCE3EE}
+.rel h2:first-child{margin-top:0}
+.rel .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.rel .kpis>div{background:#F3F6FA;border:1px solid #DCE3EE;border-radius:8px;padding:7px 10px;display:flex;flex-direction:column;gap:1px}
+.rel .kpis b{font-size:19px;font-weight:800;color:#003D90}
+.rel .kpis span{font-size:12.5px;color:#4A5A73}
+.rel table.rt{width:100%;border-collapse:collapse;margin:4px 0 8px;font-size:13px;font-variant-numeric:tabular-nums}
+.rel table.rt th{background:#EAF1FB;border:1px solid #B8C6DA;padding:4px 5px;font-weight:700;color:#1B2A44;text-align:center;font-size:12px}
+.rel table.rt td{border:1px solid #D3DCE8;padding:3px 5px;text-align:center;color:#1B2A44}
+.rel table.rt td.e{text-align:left}
+.rel table.rt tr.sem td{color:#8798B0;font-style:italic}
+.rel table.rt tr.tot td{background:#F3F6FA;font-weight:700}
+.rel .fora{color:#B42318!important;font-weight:800}
+.rel .vz{margin:4px 0 8px;font-size:13px;color:#5C6B82;font-style:italic}
+.rel .ref{margin:2px 0 8px;font-size:11.5px;color:#5C6B82}
+.rel ul.oc{margin:4px 0 0;padding-left:18px;font-size:13px;line-height:1.5}
+/* no PDF */
+#impressao .rel h2{font-size:10pt;margin:9px 0 4px;break-after:avoid}
+#impressao .rel .kpis b{font-size:12pt}
+#impressao .rel .kpis span{font-size:7.5pt}
+#impressao .rel .kpis>div{padding:4px 7px}
+#impressao .rel table.rt{font-size:8pt}
+#impressao .rel table.rt th{font-size:7.5pt;padding:2px 3px}
+#impressao .rel table.rt td{padding:2px 3px}
+#impressao .rel table.rt tr{break-inside:avoid}
+#impressao .rel table.pq{font-size:7.2pt}
+#impressao .rel .ref,#impressao .rel .vz{font-size:7.5pt}
+#impressao .rel ul.oc{font-size:8.5pt}
+#impressao .imp-decl{font-size:8.5pt;margin:4px 0 4px;font-style:italic;color:#1B2A44}
+#impressao .imp-gass{display:grid;grid-template-columns:1fr 1fr;gap:26px 30px;margin:26px 0 30px}
+#impressao .imp-a1{break-inside:avoid}
+#impressao .imp-linha2{border-top:1px solid #1B2A44}
+#impressao .imp-resp{break-inside:avoid;margin-top:10px}
+#impressao .imp-ass{break-inside:auto}
+#impressao .imp-gass .imp-nome{font-size:8.5pt}
+#impressao .imp-gass .imp-cargo{font-size:7.5pt}
+.pc .rel-prev{max-width:1180px;margin-left:auto!important;margin-right:auto!important}
+#impressao .rel table.pq td{white-space:nowrap}
+#impressao .imp-assblk{break-inside:avoid}
+html:not(.pc) .dz-hist{max-height:186px}
+html:not(.pc) .dz-hist>span:nth-child(-n+5){position:sticky;top:0;z-index:1}
+.pc .hist20 .hl{min-height:27px!important;padding:1px 0!important}.pc .hist20 .hl button{height:24px!important}
+
+/* (15/12) menu da administração: grupos por assunto; no PC, 2 colunas alinhadas por linha (sem column-count) */
+.adm-grupos{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.pc main.adm-menu{display:flex!important;column-count:1!important}
+.pc main.adm-menu .adm-grupos{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:24px;row-gap:14px;align-items:start}
