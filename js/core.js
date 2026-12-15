@@ -16,6 +16,9 @@ const U = {
   fmtData(s) { if (!s) return ''; const [y, m, d] = s.slice(0, 10).split('-'); return `${d}/${m}/${y}`; },
   fmtDM(s) { if (!s) return ''; const [, m, d] = s.slice(0, 10).split('-'); return `${d}/${m}`; },
   fmtHora(iso) { return iso ? iso.slice(11, 16) : ''; },
+  // término de turno (09/12, Bruno): meia-noite aparece como 24:00 do dia que termina, nunca "00:00 (amanhã)"
+  fmtFim(iso) { return !iso ? '' : iso.slice(11, 16) === '00:00' ? '24:00' : iso.slice(11, 16); },
+  fmtDMFim(iso) { return !iso ? '' : U.fmtDM(iso.slice(11, 16) === '00:00' ? U.addDias(iso.slice(0, 10), -1) : iso); },
   addDias(s, n) { const d = U.parseData(s); d.setDate(d.getDate() + n); return U.dataDe(d); },
   addHoras(iso, h) { const d = U.parseISO(iso); d.setTime(d.getTime() + h * 3600000); return U.iso(d); },
   minEntre(a, b) { return Math.round((U.parseISO(b) - U.parseISO(a)) / 60000); },
@@ -52,6 +55,16 @@ const Hora = {
   // slot (dia, h) ao qual pertence um instante "redondo" de hora cheia
   slotDe(iso) { const d = U.parseISO(iso); const h = d.getHours(); return h === 0 ? { dia: U.addDias(U.dataDe(d), -1), h: 24 } : { dia: U.dataDe(d), h }; },
   chegou(dia, h) { return U.agoraISO() >= Hora.ISO(dia, h); },
+  // qualidade 2 em 2 h (09/12, Bruno): a leitura abre 30 min ANTES da hora (ex.: a das 09:00 abre às 08:30) e fica no horário até hh:45
+  ANTES_Q2H: 30,
+  abreQ(dia, h) { return U.agoraISO() >= U.addHoras(Hora.ISO(dia, h), -Hora.ANTES_Q2H / 60); },
+  // leitura de qualidade "da vez": a próxima, se já abriu; senão a última que abriu
+  qAgora() { const d = U.agora(); d.setMinutes(d.getMinutes() + Hora.ANTES_Q2H, 0, 0); d.setMinutes(0, 0, 0); const s = Hora.slotDe(U.iso(d)); return { dia: s.dia, h: s.h % 2 === 1 ? s.h : s.h - 1 }; },
+  // reservação (11/12, Bruno): a hora abre 15 min ANTES (ex.: a das 09:00 abre às 08:45); pendente 30 min depois da hora
+  ANTES_RES: 15,
+  abreR(dia, h) { return U.agoraISO() >= U.addHoras(Hora.ISO(dia, h), -Hora.ANTES_RES / 60); },
+  // hora de reservação "da vez": a próxima, se já abriu; senão a hora em vigor
+  rAgora() { const d = U.agora(); d.setMinutes(d.getMinutes() + Hora.ANTES_RES, 0, 0); d.setMinutes(0, 0, 0); return Hora.slotDe(U.iso(d)); },
   QUAL: [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23],
   turnoDaHora(h) { return Math.min(3, Math.floor(((h === 24 ? 24 : h) - 1) / 6)); },
   janelaTurno(dia, t) { return { ini: `${dia}T${U.pad(6 * t)}:00:00`, fim: t === 3 ? `${U.addDias(dia, 1)}T00:00:00` : `${dia}T${U.pad(6 * t + 6)}:00:00` }; },
@@ -115,7 +128,35 @@ const S = {
   get(l, id) { return S.m[l][id] || null; },
   async salvar(l, r) { S.m[l][r.id] = r; await DB.put(l, r); },
   async apagar(l, id) { delete S.m[l][id]; await DB.del(l, id); },
-  async registrar(tipo, nome, det, extra) { const e = { id: U.uid(), em: U.agoraISO(), tipo, nome: nome || '', det: det || '', ...(extra || {}) }; await S.salvar('log', e); return e; },
+  // cada registro da rastreabilidade entra numa CADEIA DE VERIFICAÇÃO (SHA-256 encadeado, nº sequencial):
+  // apagar, alterar ou inserir registro fora do app quebra a cadeia e aparece na verificação de integridade
+  _fila: Promise.resolve(),
+  registrar(tipo, nome, det, extra) {
+    const e = { id: U.uid(), em: U.agoraISO(), tipo, nome: nome || '', det: det || '', ...(extra || {}) };
+    S._fila = S._fila.then(async () => {
+      const ant = S.kv.cadeia || { n: 0, h: '0' };
+      e.seq = ant.n + 1; e.hp = ant.h; e.hs = await hashTxt(`${ant.h}|${canonico(e)}`);
+      await S.salvar('log', e); await S.setKV('cadeia', { n: e.seq, h: e.hs, em: e.em });
+    }).catch(() => {});
+    return S._fila.then(() => e);
+  },
+};
+// texto estável de um registro (chaves em ordem, sem o próprio hash) – base do hash da cadeia
+function canonico(e) { const o = {}; for (const k of Object.keys(e).filter((k) => k !== 'hs').sort()) o[k] = e[k]; return JSON.stringify(o); }
+const Integridade = {
+  // confere a cadeia inteira: sequência sem buracos, cada hash recalculado e o último igual ao guardado
+  async verificar() {
+    const l = S.lista('log').filter((e) => e.seq).sort((a, b) => a.seq - b.seq); const fal = [];
+    let h = '0', n = 0;
+    for (const e of l) {
+      if (e.seq !== n + 1) fal.push(`registro nº ${n + 1}${e.seq > n + 2 ? ` a ${e.seq - 1}` : ''} ausente`);
+      if (e.hp !== h) fal.push(`nº ${e.seq}: elo com o anterior não confere`);
+      if ((await hashTxt(`${e.hp}|${canonico(e)}`)) !== e.hs) fal.push(`nº ${e.seq}: conteúdo alterado`);
+      h = e.hs; n = e.seq;
+    }
+    const c = S.kv.cadeia; if (c && (c.n !== n || c.h !== h)) fal.push(`último registro esperado nº ${c.n}, encontrado nº ${n}`);
+    return { ok: !fal.length, n, h, falhas: fal, semCadeia: S.lista('log').filter((e) => !e.seq).length };
+  },
 };
 
 /* ---------- equipe, PIN, sessão ---------- */
@@ -132,14 +173,20 @@ async function hashTxt(txt) {
 }
 const hashPin = (nome, pin) => hashTxt(`samae-eta1|${nome}|${pin}`);
 const Sessao = {
-  OCIOSO_MIN: 10,
+  OCIOSO_MIN: 0, // (10/12) 0 = sem limite de inatividade
   atual() { return S.kv.sessao || null; },
+  // sessão em uso no aparelho (não está na tela de entrada aguardando o PIN)
+  ativa() { const s = S.kv.sessao; return s && !s.bloq ? s : null; },
   async entrar(nome) {
     const ant = Sessao.atual();
+    // o mesmo servidor voltando pelo PIN: continua a mesma sessão (não abre outra)
+    if (ant && ant.nome === nome && ant.bloq) { await S.setKV('sessao', { nome, inicio: ant.inicio }); await S.registrar('retorno', nome, 'voltou com PIN (continua conectado)'); return; }
     if (ant && ant.nome !== nome) await S.registrar('saida', ant.nome, `sessão encerrada automaticamente: entrou ${nome}`);
     await S.setKV('sessao', { nome, inicio: U.agoraISO() });
     await S.registrar('entrada', nome, 'entrou com PIN');
   },
+  // botão Sair: volta à tela de entrada mas CONTINUA CONECTADO; só a entrega do turno ou outro servidor entrando encerram
+  async bloquear(motivo) { const s = Sessao.atual(); if (!s || s.bloq) return; await S.setKV('sessao', { ...s, bloq: true, bloqEm: U.agoraISO() }); await S.registrar('pausa', s.nome, `${motivo} – continua conectado`); },
   async sair(motivo) { const s = Sessao.atual(); if (s) await S.registrar('saida', s.nome, motivo || 'saiu pelo botão Sair'); await S.setKV('sessao', null); },
 };
 
@@ -174,6 +221,36 @@ const Escala = {
   },
 };
 
+/* ---------- contingência (09/12, Bruno): falta de energia / equipamento com defeito – a administração libera, com senha,
+   o lançamento de um período passado; os operadores lançam pelo calendário "Dia da rotina" dentro do período e do prazo;
+   as horas do período não geram atraso, pendência nem inconformidade e ficam fora do desempenho ---------- */
+const Contingencia = {
+  VALIDADE_H: 48, MAX_DIAS: 7,
+  lista() { return (S.kv.conting || []).slice(); },
+  ativa(c, ag = U.agoraISO()) { return !!c && !c.encerrada && ag <= c.validoAte; },
+  ativas() { return Contingencia.lista().filter((c) => Contingencia.ativa(c)); },
+  // liberação (ativa ou não) que cobre a leitura dessa hora / esse intervalo
+  // só as liberações por FALHA (contingência) tiram as cobranças; a liberação de lançamento depois da entrega (tardio) só destrava
+  daHora(iso) { return Contingencia.lista().filter((c) => !c.tardio && iso >= c.de && iso <= c.ate).pop() || null; },
+  cobre(iso) { return !!Contingencia.daHora(iso); },
+  sobrepoe(a, b) { return Contingencia.lista().filter((c) => !c.tardio && a < c.ate && b > c.de).pop() || null; },
+  // liberação ATIVA (dentro do prazo) para lançar essa hora / esse turno de controle
+  liberada(iso) { return Contingencia.ativas().filter((c) => iso >= c.de && iso <= c.ate).pop() || null; },
+  liberadaJanela(a, b) { return Contingencia.ativas().filter((c) => a < c.ate && b > c.de).pop() || null; },
+  porId(id) { return Contingencia.lista().find((c) => c.id === id) || null; },
+  rotulo(c) { return c ? `nº ${c.n}/${c.ano}` : ''; },
+};
+
+/* ---------- (10/12, Bruno) turno ENTREGUE (ou encerrado) fica como foi entregue: as horas dele ficam travadas para lançamento
+   e correção; só uma liberação da Administração (Liberação de contingência, inclusive "lançamento depois da entrega") destrava ---------- */
+const TRAVA_ENTREGA = true; // (10/12) turno entregue travado (a mudança "prancheta" de 10/12 19:55 foi desfeita a pedido do Bruno)
+const Fechado = {
+  turno(iso) { return Turno.todos().find((t) => t.entrega && iso > t.ini && iso <= Turno.fimEfetivo(t)) || null; },
+  hora(dia, h) { if (!TRAVA_ENTREGA) return null; const iso = Hora.ISO(dia, h); const t = Fechado.turno(iso); return t && !Contingencia.liberada(iso) ? t : null; },
+  proc(dia, k) { if (!TRAVA_ENTREGA) return null; const j = Hora.janelaTurno(dia, k); const t = Turno.todos().find((x) => x.entrega && Turno.processos(x).some((p) => p.dia === dia && p.t === k)); return t && !Contingencia.liberadaJanela(j.ini, j.fim) ? t : null; },
+  msg(t) { return `Esta hora é do turno de ${t.nome} (${U.fmtHora(t.ini)} → ${U.fmtFim(Turno.fimEfetivo(t))}), ${t.entrega.naoEntregue ? 'encerrado como NÃO ENTREGUE' : 'já entregue'} às ${U.fmtHora(t.entrega.em)}. Depois da entrega as horas do turno ficam travadas: só a Administração libera lançamento.`; },
+};
+
 /* ---------- turnos (jornada) ---------- */
 const Turno = {
   atual() { const id = S.kv.turnoAtual; const t = id && S.get('turnos', id); return t && !t.entrega ? t : null; },
@@ -185,15 +262,17 @@ const Turno = {
   slots(t) { const out = []; let x = U.addHoras(t.ini, 1); const fim = Turno.fimEfetivo(t); while (x <= fim) { out.push(Hora.slotDe(x)); x = U.addHoras(x, 1); } return out; },
   slotsQual(t) { return Turno.slots(t).filter((s) => s.h % 2 === 1); },
   // processos devidos: turno fixo do dia em que a jornada cobre a MAIOR parte (empate de 3 h: quem cobre a 1ª metade)
+  // (09/12) a obrigação do processo sai do turno ASSUMIDO (início → término previsto): sair antes não tira o processo do turno de controle
+  // que já tinha começado; só os turnos de controle que nem começaram até a saída deixam de ser dele
   processos(t) {
-    const out = []; const fim = Turno.fimEfetivo(t);
+    const out = []; const fim = t.fim; const fimE = Turno.fimEfetivo(t);
     let dia = t.ini.slice(0, 10); const ultimo = fim.slice(0, 10);
     for (; dia <= ultimo; dia = U.addDias(dia, 1)) {
       for (let k = 0; k < 4; k++) {
         const j = Hora.janelaTurno(dia, k);
         const a = t.ini > j.ini ? t.ini : j.ini, b = fim < j.fim ? fim : j.fim;
         const cob = Math.max(0, U.minEntre(a, b)) / 60;
-        if (cob > 3 || (cob === 3 && t.ini <= j.ini)) out.push({ dia, t: k, janela: j, cob });
+        if ((cob > 3 || (cob === 3 && t.ini <= j.ini)) && j.ini < fimE) out.push({ dia, t: k, janela: j, cob });
       }
     }
     return out;
@@ -240,13 +319,13 @@ const Vazao = {
 const Res = {
   id: (dia, h) => `${dia}|${h}`,
   get: (dia, h) => S.get('res', Res.id(dia, h)),
-  pendentes(t) { return Turno.slots(t).filter((s) => Hora.chegou(s.dia, s.h) && !Res.get(s.dia, s.h)); },
+  pendentes(t) { return Turno.slots(t).filter((s) => Hora.chegou(s.dia, s.h) && !Res.get(s.dia, s.h) && !Contingencia.cobre(Hora.ISO(s.dia, s.h))); },
   ultima() { return S.lista('res').filter((r) => r.r1 !== null && r.r1 !== undefined).sort((a, b) => (a.dia + U.pad(a.h)).localeCompare(b.dia + U.pad(b.h))).pop() || null; },
 };
 const Q2 = {
   id: (dia, h) => `${dia}|${h}`,
   get: (dia, h) => S.get('q2h', Q2.id(dia, h)),
-  pendentes(t) { return Turno.slotsQual(t).filter((s) => Hora.chegou(s.dia, s.h) && !Q2.get(s.dia, s.h)); },
+  pendentes(t) { return Turno.slotsQual(t).filter((s) => Hora.chegou(s.dia, s.h) && !Q2.get(s.dia, s.h) && !Contingencia.cobre(Hora.ISO(s.dia, s.h))); },
 };
 const Proc = {
   id: (dia, k) => `${dia}|${k}`,

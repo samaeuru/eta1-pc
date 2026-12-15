@@ -1,16 +1,44 @@
+// (10/12, Bruno) sem o conceito de "atraso" para o operador: sem roxo, sem motivo do atraso, sem "lançamento com atraso" no relatório.
+// A pontualidade continua OCULTA, só no Desempenho (avaliação).
+const SEM_ATRASO = true;
 /* SAMAE Urussanga – ETA 1 • telas de lançamento (qualidade 2/2 h, processo, produtos, filtros, floculador, recalque, horas, entrega, tabelas, qualidade ETAs 1–10) */
 'use strict';
 
 const meuTurno = () => Turno.doServidor(Sessao.atual().nome);
 const quem = () => Sessao.atual().nome;
 function lerVarios(defs) { const v = {}, erros = []; for (const [id, nome, min, max, ob] of defs) { const r = lerCampo(id, nome, min, max, ob); if (r.erro) erros.push(r.erro); else v[id] = r.v; } return { v, erros }; }
+// qualidade 2 em 2 h lançada com mais de 45 min de atraso pede o MOTIVO DO ATRASO (09/12); Voltar não grava (devolve false)
+// processo (09/12, Bruno): sem tolerância – um por turno, obrigatório para entregar; lançado depois do turno de controle só fica anotado (informativo, sem motivo)
 async function gravarComHistorico(loja, reg, ant, rotulo) {
+  // contingência (09/12): hora/turno liberado pela administração – marcado, sem motivo de atraso e sem anotação de horário
+  // (10/12) turno já entregue: hora/processo travado (lançamento novo ou alteração), salvo liberação da administração
+  if (loja === 'q2h' || loja === 'proc') {
+    const f = loja === 'q2h' ? Fechado.hora(reg.dia, reg.h) : Fechado.proc(reg.dia, reg.k);
+    const IGN = ['id', 'em', 'por', 'ref', 'obs', 'corr', 'atraso', 'posJanela', 'conting', 'libTardio', 'dia', 'h', 'k', 'n'];
+    if (f && (!ant || Object.keys(reg).some((k) => !IGN.includes(k) && String(reg[k] ?? '') !== String(ant[k] ?? '')))) { await avisar(Fechado.msg(f)); return false; }
+  }
+  if (!ant && (loja === 'q2h' || loja === 'proc')) {
+    const lib = loja === 'q2h' ? Contingencia.liberada(Hora.ISO(reg.dia, reg.h)) : Contingencia.liberadaJanela(Hora.janelaTurno(reg.dia, reg.k).ini, Hora.janelaTurno(reg.dia, reg.k).fim);
+    if (lib && !lib.tardio) reg.conting = lib.id; else if (lib) reg.libTardio = lib.id;
+  }
+  if (ant && ant.conting) reg.conting = ant.conting;
+  if (!ant && loja === 'proc' && !reg.conting && SEM_ATRASO !== true) { const j = Hora.janelaTurno(reg.dia, reg.k); if (U.agoraISO() > j.fim) reg.posJanela = `${j.ini.slice(11, 16)}–${j.fim.slice(11, 16) === '00:00' ? '24:00' : j.fim.slice(11, 16)}`; }
+  if (!ant && loja === 'q2h' && !reg.conting && SEM_ATRASO !== true) { // (10/12, Bruno) sem janela de motivo do atraso: o operador só tem pendente/lançado
+    const ref = Hora.ISO(reg.dia, reg.h); const min = U.minEntre(ref, U.agoraISO());
+    if (min > TOL_Q2H) {
+      const m = await pedirMotivo({ titulo: `Lançamento com ${U.durTxt(min)} de atraso`, texto: `${rotulo.charAt(0).toUpperCase() + rotulo.slice(1)} está sendo lançada agora, às ${U.agoraHM()}.\nInforme o motivo do atraso – fica registrado com a hora real do lançamento.`, opcoes: MOTIVOS_ATRASO });
+      if (!m) return false;
+      reg.atraso = { min, motivo: m.motivo, txt: m.txt };
+    }
+  }
   if (ant) {
-    const mud = Object.keys(reg).filter((k) => !['id', 'em', 'por', 'corr', 'dia', 'h', 'k', 'n'].includes(k) && JSON.stringify(reg[k] ?? null) !== JSON.stringify(ant[k] ?? null));
+    if (ant && ant.atraso && !reg.atraso) reg.atraso = ant.atraso;
+    if (ant && ant.posJanela && !reg.posJanela) reg.posJanela = ant.posJanela;
+    const mud = Object.keys(reg).filter((k) => !['id', 'em', 'por', 'corr', 'dia', 'h', 'k', 'n', 'atraso', 'posJanela', 'conting', 'libTardio'].includes(k) && JSON.stringify(reg[k] ?? null) !== JSON.stringify(ant[k] ?? null));
     if (mud.length) { reg.corr = (ant.corr || []).concat([{ em: U.agoraISO(), por: quem(), campos: mud.map((k) => `${k}: ${ant[k] ?? '—'} → ${reg[k] ?? '—'}`).join('; ') }]); await S.registrar('correcao', quem(), `${rotulo}: ${reg.corr[reg.corr.length - 1].campos}`); }
     reg.em = ant.em; reg.por = ant.por;
-  } else { await S.registrar('lancamento', quem(), rotulo, { ref: reg.ref || '' }); }
-  await S.salvar(loja, reg);
+  } else { await S.registrar('lancamento', quem(), reg.conting ? `${rotulo} • lançamento de contingência ${Contingencia.rotulo(Contingencia.porId(reg.conting))}` : reg.libTardio ? `${rotulo} • lançamento liberado pela administração ${Contingencia.rotulo(Contingencia.porId(reg.libTardio))}${reg.atraso ? ` • motivo do atraso: ${reg.atraso.motivo}` : ''}` : reg.atraso ? `${rotulo} • motivo do atraso: ${reg.atraso.motivo}${reg.atraso.txt && reg.atraso.txt !== reg.atraso.motivo ? ` – ${reg.atraso.txt}` : ''}` : reg.posJanela ? `${rotulo} • lançado depois do turno de controle (${reg.posJanela})` : rotulo, { ref: reg.ref || '' }); }
+  await S.salvar(loja, reg); return true;
 }
 
 /* ---------- 3 · Qualidade 2 em 2 h ---------- */
@@ -27,19 +55,22 @@ function avisoFiltros() {
 }
 ROTAS.qualidade2h = {
   html(dia, h) {
-    const t = meuTurno(); const sa = slotAgora(); const hq = sa.h % 2 === 1 ? sa.h : sa.h - 1;
-    dia = dia || sa.dia; h = Number(h) || hq; if (!Hora.chegou(dia, h)) { dia = sa.dia; h = hq; }
+    const t = meuTurno(); const sa = slotAgora(); const qa = Hora.qAgora(); const hq = qa.h;
+    dia = dia || qa.dia; h = Number(h) || hq; if (!Hora.abreQ(dia, h)) { dia = qa.dia; h = hq; }
     App.q2 = { dia, h }; const q = Q2.get(dia, h) || {};
     const pend = Q2.pendentes(t);
-    const ops = Hora.QUAL.filter((k) => Hora.chegou(sa.dia, k)).map((k) => ({ dia: sa.dia, h: k }));
+    const ops = Hora.QUAL.filter((k) => Hora.abreQ(sa.dia, k)).map((k) => ({ dia: sa.dia, h: k }));
+    if (qa.dia !== sa.dia && !ops.find((o) => o.dia === qa.dia && o.h === qa.h)) ops.push(qa);
     for (const p of pend) if (!ops.find((o) => o.dia === p.dia && o.h === p.h)) ops.unshift(p);
     if (!ops.find((o) => o.dia === dia && o.h === h)) ops.unshift({ dia, h });
-    const prazo = U.addHoras(Hora.ISO(dia, h), 0.5); const quando = q.em || U.agoraISO(); const atraso = quando > prazo;
+    const prazo = U.addHoras(Hora.ISO(dia, h), TOL_Q2H / 60); const quando = q.em || U.agoraISO(); const atraso = quando > prazo; // (11/12) só informativo nesta tela: não grava atraso, não pede motivo e não muda a cor no Painel
     const sel = kSelHora('hsel', ops.map((o) => `<option value="${o.dia}|${o.h}"${o.dia === dia && o.h === h ? ' selected' : ''}>${Hora.rotulo(o.h)}${o.dia !== sa.dia ? ` (${U.fmtDM(o.dia)})` : ''}${o.dia === dia && o.h === h ? '' : Q2.get(o.dia, o.h) ? '  ✓' : pend.find((p) => p.dia === o.dia && p.h === o.h) ? '  • pendente' : ''}</option>`).join(''), 'Hora da leitura');
     const chip = '';
     const turnoNm = Hora.TURNOS[Hora.turnoDaHora(h)];
     return kTela(kCab(`<span style="white-space:nowrap">Qualidade 2 em 2 h – leitura das</span>${sel}${chip}`, `${dataLonga(U.parseData(dia))} • ${turnoTxt(t)} • ${E(quem())}`),
       `<main data-form style="flex:1;padding:18px 28px;display:flex;flex-direction:column;gap:14px">
+    ${kContingencia('qual', dia, h)}${kFechado(Fechado.hora(dia, h))}
+    ${faixaHoras('qual', dia, h)}
     <section style="background:#FFFFFF;border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:12px">
       <div style="display:flex;justify-content:space-between;align-items:baseline">${kH2('ÁGUA FILTRADA – TURBIDEZ (uT)')}<span style="font-size:13px;color:#4A5A73">≤ 0,5 (95%) • máx. 1,0</span></div>
       <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px">
@@ -53,7 +84,7 @@ ROTAS.qualidade2h = {
       <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px">${Q2C.slice(4).map((c) => `<label style="${KS.lab6}">${c[1]}${kInpRef(c[0], q[c[0]], c[5])}<span style="font-size:12px;font-weight:500;color:#5C6B82">${LIM_Q2[c[0]]}</span></label>`).join('')}</div>
     </section>
     <label style="${KS.lab6}">Observações<textarea id="qobs" rows="2" style="${KS.txa}">${E(q.obs || '')}</textarea></label>
-    ${kRegistro([`Servidor: <b>${E(q.por || quem())}</b>`, `Leitura: <b>${Hora.rotulo(h)}</b>${dia !== sa.dia ? ` de ${U.fmtDM(dia)}` : ''} (Turno ${turnoNm})`, `Hora real do lançamento: ${q.em ? `<b>${q.em.slice(11, 19)}</b>${q.em.slice(0, 10) !== dia ? ` (${U.fmtDM(q.em)})` : ''}` : kHoraReal()}`, `Situação: <b style="color:${atraso ? '#5B21B6' : '#1E6B3A'}">${atraso ? 'com atraso' : 'no horário'}</b> (prazo ${atraso ? 'era' : 'até'} ${U.fmtHora(prazo)})`])}
+    ${kRegistro([`Servidor: <b>${E(q.por || quem())}</b>`, `Leitura: <b>${Hora.rotulo(h)}</b>${dia !== sa.dia ? ` de ${U.fmtDM(dia)}` : ''} (Turno ${turnoNm})`, `Hora real do lançamento: ${q.em ? `<b>${q.em.slice(11, 19)}</b>${q.em.slice(0, 10) !== dia ? ` (${U.fmtDM(q.em)})` : ''}` : kHoraReal()}`, `Situação: <b style="color:${atraso ? '#B42318' : '#1E6B3A'}">${atraso ? 'em atraso' : 'no horário'}</b> (prazo ${atraso ? 'era' : 'até'} ${U.fmtHora(prazo)})`])}
   </main>`, kRod('#/painel', kBtPri(`Salvar leitura das ${Hora.rotulo(h)}`)));
   },
   depois() {
@@ -64,8 +95,8 @@ ROTAS.qualidade2h = {
       if (erros.length) return avisar(erros.join('\n'));
       if (Object.values(v).every((x) => x === null)) return avisar('Lance pelo menos um resultado.');
       const { dia, h } = App.q2; const ant = Q2.get(dia, h);
-      await gravarComHistorico('q2h', { id: Q2.id(dia, h), dia, h, ...v, obs: $('#qobs').value.trim(), por: quem(), em: U.agoraISO(), ref: Hora.ISO(dia, h) }, ant, `qualidade 2 em 2 h ${U.fmtDM(dia)} ${Hora.rotulo(h)}`);
-      toast('Leitura salva.'); ir('#/painel');
+      if ((await gravarComHistorico('q2h', { id: Q2.id(dia, h), dia, h, ...v, obs: $('#qobs').value.trim(), por: quem(), em: U.agoraISO(), ref: Hora.ISO(dia, h) }, ant, `qualidade 2 em 2 h ${U.fmtDM(dia)} ${Hora.rotulo(h)}`)) === false) return;
+      toast('Leitura salva.'); ir(Contingencia.liberada(Hora.ISO(dia, h)) ? contProx('qual', dia, h) : '#/painel');
     };
   },
 };
@@ -77,9 +108,20 @@ const Diaria = { get: (dia) => S.get('diaria', dia) };
 // botões de coliformes / E. coli (incubando âmbar, ausente verde, presente vermelho)
 const MICRO_COR = { inc: ['#E0A100', '#FFF1D6', '#7A4B00'], 0: ['#1E6B3A', '#E3F1E8', '#14512B'], 1: ['#B42318', '#B42318', '#FFFFFF'] };
 function estiloMicro(v, on) { const c = MICRO_COR[v]; return on ? `border:2px solid ${c[0]};background:${c[1]};color:${c[2]};font-weight:800` : 'border:2px solid #C9D6E8;background:#FFFFFF;color:#1B2A44;font-weight:700'; }
-function botoesMicro(campo, val) {
+// regra (08/12): o resultado (ausente/presente) só pode ser lançado depois de 24 h de incubação
+const INCUB_H = 24;
+const liberaRes = (inc) => (inc ? U.addHoras(inc, INCUB_H) : null);
+const resLiberado = (inc) => !!inc && U.agoraISO() >= liberaRes(inc);
+const txtLibera = (inc) => (inc ? `resultado liberado a partir de ${U.fmtDM(liberaRes(inc))} às ${U.fmtHora(liberaRes(inc))} (24 h de incubação)` : 'marque incubando; o resultado é lançado após 24 h de incubação');
+function botoesMicro(campo, val, inc) {
   const o = [['inc', '⏳ Incubando'], ['0', 'Ausente'], ['1', 'Presente']];
-  return `<div data-micro="${campo}" style="display:flex;gap:6px">${o.map(([v, t]) => `<button type="button" data-acao="micro" data-c="${campo}" data-v="${v}" aria-pressed="${String(val ?? '') === v}" style="flex:1;height:48px;border-radius:10px;font-family:Inter,sans-serif;font-size:15px;white-space:nowrap;padding:0 4px;cursor:pointer;${estiloMicro(v, String(val ?? '') === v)}">${t}</button>`).join('')}</div>`;
+  const temRes = val === 0 || val === 1 || val === '0' || val === '1';
+  const bloq = (v) => v !== 'inc' && !temRes && !resLiberado(inc);
+  const btn = ([v, t]) => bloq(v)
+    ? `<button type="button" data-acao="micro" data-c="${campo}" data-v="${v}" data-bloq="${E(txtLibera(inc))}" aria-disabled="true" aria-pressed="false" style="flex:1;height:48px;border-radius:10px;font-family:Inter,sans-serif;font-size:15px;white-space:nowrap;padding:0 4px;cursor:not-allowed;border:2px dashed #C9D6E8;background:#F3F6FA;color:#9AA8BD;font-weight:700">🔒 ${t}</button>`
+    : `<button type="button" data-acao="micro" data-c="${campo}" data-v="${v}" aria-pressed="${String(val ?? '') === v}" style="flex:1;height:48px;border-radius:10px;font-family:Inter,sans-serif;font-size:15px;white-space:nowrap;padding:0 4px;cursor:pointer;${estiloMicro(v, String(val ?? '') === v)}">${t}</button>`;
+  const aviso = !temRes && (val === 'inc' || inc) && !resLiberado(inc) ? `<span style="font-size:12px;font-weight:600;color:#7A4B00">${E(txtLibera(inc))}</span>` : '';
+  return `<div data-micro="${campo}" style="display:flex;gap:6px">${o.map(btn).join('')}</div>${aviso}`;
 }
 const INP_P = 'height:52px;border-radius:10px;border:2px solid #C9D6E8;padding:0 10px;font-size:20px;font-weight:700;color:#1B2A44;min-width:0';
 function campoP(id, nome, val, un, ref) {
@@ -95,7 +137,8 @@ ROTAS.processo = {
     const ops = Hora.TURNOS.map((nm, i) => { const j = Hora.janelaTurno(dia, i); const reg = Proc.get(dia, i); const meu = Turno.processos(t).some((x) => x.dia === dia && x.t === i);
       return `<option value="${i}"${i === k ? ' selected' : ''}${agora < j.ini ? ' disabled' : ''}>${nm} ${U.pad(6 * i)}–${U.pad(6 * i + 6)} • ${reg ? `✓ ${nomeCurto(reg.por)}` : agora < j.ini ? 'ainda não chegou' : meu ? 'pendente' : 'não é do seu turno'}</option>`; }).join('');
     const outros = Hora.TURNOS.map((nm, i) => (i !== k && Proc.get(dia, i) ? `${nm} (${nomeCurto(Proc.get(dia, i).por)}, ${U.fmtHora(Proc.get(dia, i).em)})` : null)).filter(Boolean);
-    const grupo = (tit, ini, fim, span) => `<section style="grid-column:${span};background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">${kH2(tit, ' <span style="color:#B42318;font-size:12px;letter-spacing:0">* obrigatório</span>')}<div style="display:grid;grid-template-columns:repeat(${fim - ini},minmax(0,1fr));gap:8px">${PRC.slice(ini, fim).map((c) => campoP(c[0], c[1], p[c[0]], c[4])).join('')}</div></section>`;
+    const cc = kContingencia('proc', dia, k) + kFechado(Fechado.proc(dia, k)); const PADP = cc && !PC ? '9px 18px' : '14px 18px'; // com a faixa de contingência o tablet compacta para caber sem rolar
+    const grupo = (tit, ini, fim, span) => `<section style="grid-column:${span};background:#FFFFFF;border-radius:14px;padding:${PADP};display:flex;flex-direction:column;gap:10px">${kH2(tit, ' <span style="color:#B42318;font-size:12px;letter-spacing:0">* obrigatório</span>')}<div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px">${PRC.slice(ini, fim).map((c) => campoP(c[0], c[1], p[c[0]], c[4])).join('')}</div></section>`;
     const sel = `<span style="position:relative;display:block"><select id="psel" aria-label="Período do processo" style="height:42px;border-radius:10px;border:0;padding:0 36px 0 12px;font-family:Inter,sans-serif;font-size:19px;font-weight:800;color:#003D90;background:#FFFFFF;appearance:none;-webkit-appearance:none">${ops}</select><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#003D90" stroke-width="2.8" style="position:absolute;right:10px;top:11px;pointer-events:none"><path d="M6 9l6 6 6-6"></path></svg></span>`;
     const alfTxt = dd.alF !== undefined && dd.alF !== null ? `Já lançado ${dia === U.hoje() ? 'hoje' : `em ${U.fmtDM(dia)}`} por ${E(nomeCurto(dd.alFpor || ''))}${dd.alFem ? ` às ${U.fmtHora(dd.alFem)}` : ''}.` : '';
     return kTela(kCab(`<span>Processo e análises –</span>${sel}`, `${dataLonga(U.parseData(dia))} • ${E(quem())}`),
@@ -103,21 +146,23 @@ ROTAS.processo = {
     <button type="button" aria-pressed="true" style="height:50px;border-radius:12px;border:2px solid #003D90;background:#003D90;color:#FFFFFF;font-family:Inter,sans-serif;font-size:17px;font-weight:800">Processo – Turno ${Hora.TURNOS[k]}</button>
     <a href="#/qualidade" style="height:50px;border-radius:12px;border:2px solid #C9D6E8;background:#FFFFFF;color:#003D90;font-size:16px;font-weight:700;text-decoration:none;display:flex;align-items:center;justify-content:center">Qualidade da água (ETAs 1 a 10) ›</a>
   </nav>
-  <main data-form style="flex:1;padding:14px 28px;display:flex;flex-direction:column;gap:12px">
+  <main data-form style="flex:1;padding:${cc && !PC ? '10px' : '14px'} 28px;display:flex;flex-direction:column;gap:${cc && !PC ? 8 : 12}px">
+    ${cc}
     ${outros.length ? `<div style="font-size:14px;color:#4A5A73">Já lançado ${dia === U.hoje() ? 'hoje' : `em ${U.fmtDM(dia)}`}: ${E(outros.join(', '))}.</div>` : ''}
     ${p.em ? `<div style="font-size:14px;color:#4A5A73">Este turno já foi lançado por ${E(p.por)} às ${U.fmtHora(p.em)} – ao salvar, a correção fica registrada.</div>` : ''}
-    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">${grupo('ÁGUA BRUTA', 0, 6, '1 / -1')}${grupo('ÁGUA COAGULADA', 6, 9, 'auto')}${grupo('ÁGUA DECANTADA', 9, 12, 'auto')}</div>
-    <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">${kH2('ÁGUA FILTRADA')}
-      <div style="display:grid;grid-template-columns:220px minmax(0,1fr);gap:12px;align-items:end">${campoP('alF', 'Alumínio – filtrada', dd.alF, 'mg/L • uma vez por dia (qualquer turno)', 'al')}<div style="font-size:13px;color:#4A5A73;line-height:1.45">${alfTxt}</div></div>
-    </section>
-    <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
+    <!-- (09/12, Bruno) ordem escalonada: bruta › coagulada › decantada › filtrada, um quadro embaixo do outro, campos alinhados em 6 colunas -->
+    <div style="display:flex;flex-direction:column;gap:10px;break-inside:avoid">${grupo('ÁGUA BRUTA', 0, 6, '1 / -1')}${grupo('ÁGUA COAGULADA', 6, 9, '1 / -1')}${grupo('ÁGUA DECANTADA', 9, 12, '1 / -1')}
+    <section style="background:#FFFFFF;border-radius:14px;padding:${PADP};display:flex;flex-direction:column;gap:10px">${kH2('ÁGUA FILTRADA')}
+      <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:end"><div style="grid-column:span 2">${campoP('alF', 'Alumínio – filtrada', dd.alF, 'mg/L', 'al')}</div><div style="grid-column:3 / -1;font-size:13px;color:#4A5A73;line-height:1.45">${alfTxt}</div></div>
+    </section></div>
+    <section style="background:#FFFFFF;border-radius:14px;padding:${PADP};display:flex;flex-direction:column;gap:10px">
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">${kH2('ÁGUA TRATADA (SAÍDA DO RESERVATÓRIO)')}<a href="#/qualidade/1/${dia}" style="font-size:13px;font-weight:700;color:#003D90;white-space:nowrap">ver em Qualidade ›</a></div>
       <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
-        <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Coliformes totais${botoesMicro('col', App.micro.col)}</div>
-        <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">E. coli${botoesMicro('ecoli', App.micro.ecoli)}</div>
+        <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">Coliformes totais${botoesMicro('col', App.micro.col, dd.colInc)}</div>
+        <div style="display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600">E. coli${botoesMicro('ecoli', App.micro.ecoli, dd.ecoliInc)}</div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">${campoP('fe', 'Ferro', dd.fe, 'mg/L • VMP 0,3', 'fe')}${campoP('mn', 'Manganês', dd.mn, 'mg/L • VMP 0,1', 'mn')}${campoP('alT', 'Alumínio – tratada', dd.alT, 'mg/L • VMP 0,2', 'al')}</div>
-      <div style="font-size:13px;color:#4A5A73">Coliformes: marque incubando; resultado em até 48 h (depois fica ausente automaticamente).</div>
+      <div style="font-size:13px;color:#4A5A73">Coliformes: marque incubando; resultado liberado após 24 h de incubação, até 48 h (depois fica ausente automaticamente).</div>
     </section>
     <div style="${KS.aviso}">Registro automático: <b>${E(quem())}</b> • hora real ${kHoraReal()} • Turno ${Hora.TURNOS[k]}</div>
   </main>`, kRod('#/painel', kBtPri('Salvar processo do turno')));
@@ -132,9 +177,9 @@ ROTAS.processo = {
       if (algum) for (const c of PRC) if (a.v[c[0]] === null) { erros.push('Bruta, coagulada e decantada: todos os campos são obrigatórios.'); break; }
       if (erros.length) return avisar([...new Set(erros)].join('\n'));
       const ant = Proc.get(dia, k);
-      if (algum) await gravarComHistorico('proc', { id: Proc.id(dia, k), dia, k, ...a.v, obs: ant ? ant.obs || '' : '', por: quem(), em: U.agoraISO(), ref: Hora.janelaTurno(dia, k).ini }, ant, `processo ${U.fmtDM(dia)} ${Hora.TURNOS[k]}`);
+      if (algum && (await gravarComHistorico('proc', { id: Proc.id(dia, k), dia, k, ...a.v, obs: ant ? ant.obs || '' : '', por: quem(), em: U.agoraISO(), ref: Hora.janelaTurno(dia, k).ini }, ant, `processo ${U.fmtDM(dia)} ${Hora.TURNOS[k]}`)) === false) return;
       await salvarDiaria(dia, { alF: b.v.alF, fe: b.v.fe, mn: b.v.mn, alT: b.v.alT });
-      toast('Processo salvo.'); ir('#/painel');
+      toast('Processo salvo.'); ir(Contingencia.liberadaJanela(Hora.janelaTurno(dia, k).ini, Hora.janelaTurno(dia, k).fim) ? contProx('proc', dia, k) : '#/painel');
     };
   },
 };
@@ -143,8 +188,8 @@ async function salvarDiaria(dia, vals) {
   for (const [k, v] of Object.entries(vals)) if (v !== null && v !== undefined && r[k] !== v) { r[k] = v; r[k + 'por'] = quem(); r[k + 'em'] = U.agoraISO(); mud = true; }
   for (const c of ['col', 'ecoli']) {
     const m = App.micro && App.micro[c];
-    if (m === 'inc' && !r[c + 'Inc'] && (r[c] === undefined || r[c] === null)) { r[c + 'Inc'] = U.agoraISO(); r[c + 'IncPor'] = quem(); mud = true; await S.registrar('lancamento', quem(), `${c === 'col' ? 'coliformes totais' : 'E. coli'} ${U.fmtDM(dia)}: incubando`); }
-    if ((m === '0' || m === '1') && String(r[c] ?? '') !== m) { r[c] = Number(m); r[c + 'Res'] = U.agoraISO(); r[c + 'por'] = quem(); mud = true; await S.registrar('lancamento', quem(), `${c === 'col' ? 'coliformes totais' : 'E. coli'} ${U.fmtDM(dia)}: ${m === '1' ? 'PRESENTE' : 'ausente'}`); if (m === '1') await avisar(`${c === 'col' ? 'Coliformes totais' : 'E. coli'} PRESENTE na saída da ETA 1 (${U.fmtDM(dia)}). Comunique a chefia e faça a recoleta.`); }
+    if (m === 'inc' && !r[c + 'Inc'] && (r[c] === undefined || r[c] === null)) { r[c + 'Inc'] = U.agoraISO(); r[c + 'IncPor'] = quem(); mud = true; }
+    if ((m === '0' || m === '1') && String(r[c] ?? '') !== m && (r[c] === 0 || r[c] === 1 || resLiberado(r[c + 'Inc']))) { r[c] = Number(m); r[c + 'Res'] = U.agoraISO(); r[c + 'por'] = quem(); mud = true; }
   }
   if (!r.por) r.por = quem();
   if (mud) await S.salvar('diaria', r);
@@ -152,8 +197,8 @@ async function salvarDiaria(dia, vals) {
 // coliformes vencidos (48 h sem resultado) → ausente automático
 async function vencerColiformes() {
   const lim = U.addHoras(U.agoraISO(), -48);
-  for (const r of S.lista('diaria')) for (const c of ['col', 'ecoli']) if (r[c + 'Inc'] && (r[c] === undefined || r[c] === null) && r[c + 'Inc'] < lim) { r[c] = 0; r[c + 'Auto'] = U.agoraISO(); await S.salvar('diaria', r); await S.registrar('auto', '', `${c === 'col' ? 'coliformes totais' : 'E. coli'} ${U.fmtDM(r.dia)}: AUSENTE AUTOMÁTICO – prazo de 48 h vencido sem resultado`); }
-  for (const r of S.lista('qual')) for (const c of ['s_col', 's_ecoli', 'r_col', 'r_ecoli']) if (r[c + 'Inc'] && (r[c] === undefined || r[c] === null) && r[c + 'Inc'] < lim) { r[c] = 0; r[c + 'Auto'] = U.agoraISO(); await S.salvar('qual', r); await S.registrar('auto', '', `ETA ${r.n} ${c} ${U.fmtDM(r.dia)}: AUSENTE AUTOMÁTICO – prazo de 48 h vencido`); }
+  for (const r of S.lista('diaria')) for (const c of ['col', 'ecoli']) if (r[c + 'Inc'] && (r[c] === undefined || r[c] === null) && r[c + 'Inc'] < lim) { r[c] = 0; r[c + 'Auto'] = U.agoraISO(); await S.salvar('diaria', r); }
+  for (const r of S.lista('qual')) for (const c of ['s_col', 's_ecoli', 'r_col', 'r_ecoli']) if (r[c + 'Inc'] && (r[c] === undefined || r[c] === null) && r[c + 'Inc'] < lim) { r[c] = 0; r[c + 'Auto'] = U.agoraISO(); await S.salvar('qual', r); }
 }
 
 /* ---------- 6 · Produtos químicos ---------- */
@@ -162,14 +207,14 @@ const Consumo = {
   doTurno: (t) => S.get('consumo', Consumo.id(t.id)),
   doDia(dia) { const tot = {}; for (const c of S.lista('consumo')) if (c.dia === dia) for (const [k, v] of Object.entries(c.kg)) if (v !== null) tot[k] = (tot[k] || 0) + v; return tot; },
 };
-const TAB_C = (st, al = 'center') => `padding:4px 8px;text-align:${al};border-bottom:1px solid #EEF2F7;${st}`;
+const TAB_C = (st, al = 'center') => `padding:3px 8px;text-align:${al};border-bottom:1px solid #EEF2F7;${st}`;
 const ST_CAB = 'background:#EAF2FF;color:#003D90;font-weight:800', ST_LIN = 'background:#FFFFFF;color:#1B2A44;font-weight:600', ST_PEND = 'background:#FFFFFF;color:#8798B0;font-weight:500', ST_TOT = 'background:#E3F1E8;color:#14512B;font-weight:800', ST_K = 'background:#F3F6FA;color:#4A5A73;font-weight:500';
 const kg = (v) => (v === null || v === undefined ? '—' : U.fmtNum(v));
 function ultimoEstoque() { return S.lista('estoque').sort((a, b) => b.em.localeCompare(a.em))[0] || null; }
 function proxSabado() { const d = U.agora(); const add = (6 - d.getDay() + 7) % 7 || (d.getHours() >= 8 ? 7 : 0); return U.addDias(U.hoje(), add); }
 ROTAS.produtos = {
   html() {
-    const t = meuTurno(); const d = Dosagem.atual(); const hist = Dosagem.historico().slice(0, 10); const c = Consumo.doTurno(t) || { kg: {} }; const cil = Cloro.emUso();
+    const t = meuTurno(); const d = Dosagem.atual(); const hist = Dosagem.historico().filter((x) => x.em.slice(0, 10) === U.hoje()).slice(0, 20); const c = Consumo.doTurno(t) || { kg: {} }; const cil = Cloro.emUso();
     const dia = U.hoje(); const doDia = S.lista('consumo').filter((x) => x.dia === dia).sort((a, b) => a.em.localeCompare(b.em)); const u = ultimoEstoque();
     const desde = (iso) => `${U.fmtDM(iso)} ${U.fmtHora(iso)}`;
     const hcells = ['Data e hora', 'Bruta (uT)', 'Dosagem', 'Servidor', 'Registro'].map((v) => `<span style="padding:3px 10px;font-size:13px;border-bottom:1px solid #EEF2F7;${ST_CAB}">${v}</span>`).join('') + hist.map((x, i) => {
@@ -177,7 +222,7 @@ ROTAS.produtos = {
       const reg = x.tipo === 'mantida' ? 'mantida (troca de vazão)' : prox ? (x.mgL > prox.mgL ? `alterada de ${U.fmtNum(prox.mgL)} ↑` : x.mgL < prox.mgL ? `alterada de ${U.fmtNum(prox.mgL)} ↓` : 'alterada') : 'alterada';
       const st = x.tipo === 'mantida' ? ST_K : ST_LIN;
       return [desde(x.em), x.turb === null || x.turb === undefined ? '—' : U.fmtNum(x.turb), `${U.fmtNum(x.mgL)} mg/L`, E(nomeCurto(x.por)), reg].map((v) => `<span style="padding:3px 10px;font-size:13px;border-bottom:1px solid #EEF2F7;${st}">${v}</span>`).join('');
-    }).join('');
+    }).join('') + (hist.length ? '' : `<span style="grid-column:1/-1;padding:6px 10px;font-size:13px;color:#8798B0">Nenhum registro de dosagem hoje.</span>`);
     // consumo do dia: uma linha por turno lançado + turnos de controle ainda sem lançamento
     const cob = new Set(doDia.flatMap((x) => { const tt = S.get('turnos', x.turno); return tt ? tt.turnos : []; }));
     const linhaC = (rot, vals, st) => [rot, ...vals].map((v, i) => `<span style="${TAB_C(st, i === 0 ? 'left' : 'center')}">${v}</span>`).join('');
@@ -200,23 +245,17 @@ ROTAS.produtos = {
         <label style="${lab}">Nova dosagem (mg/L) <span style="color:#B42318;font-size:12px">* obrigatório</span>${kInp('dmg', null, inp)}</label>
         ${btA('dosagem', 'Registrar alteração', 52)}
       </div>
-      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,1.9fr);font-size:14px;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden">${hcells}</div>
+      <div class="dz-hist" style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,1.9fr);align-content:start;font-size:14px;border:1px solid #DCE3EE;border-radius:10px;overflow:auto">${hcells}</div>
     </section>
-    <section style="background:#FFFFFF;border-radius:14px;padding:8px 16px;display:flex;flex-direction:column;gap:8px">
-      <div style="display:flex;justify-content:space-between;align-items:baseline">${kH2(`CONSUMO DO MEU TURNO – ${E(t.turnos.length === 4 ? '24 h' : t.turnos.join(' + ').toUpperCase())} (kg)`)}<span style="font-size:13px;color:#4A5A73">só o que foi usado neste turno</span></div>
-      <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px">${CFG.produtos.map((p) => `<label style="${lab}"><span style="height:36px;line-height:18px;display:flex;flex-direction:column"><span>${p.l1}</span><span>${p.l2}</span></span>${kInp('k_' + p.id, c.kg[p.id], 'height:48px;font-size:21px;font-weight:700').replace('<input ', `<input aria-label="${p.l1} ${p.l2} (kg)" `)}</label>`).join('')}</div>
-      ${btA('consumo', 'Salvar consumo do turno')}
-    </section>
-    <section style="background:#FFFFFF;border-radius:14px;padding:8px 16px;display:flex;flex-direction:column;gap:8px">
-      ${kH2(`CONSUMO DO DIA ${U.fmtDM(dia)} – SOMA DOS TURNOS (kg)`)}
-      <div style="display:grid;grid-template-columns:minmax(0,2.4fr) repeat(${CFG.produtos.length},minmax(0,1fr));font-size:14px;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden">${tab}</div>
-    </section>
-    <section style="background:#FFFFFF;border-radius:14px;padding:8px 16px;display:flex;flex-direction:column;gap:8px">
+    <section class="pc-col2" style="background:#FFFFFF;border-radius:14px;padding:8px 16px;display:flex;flex-direction:column;gap:6px">
       <div style="display:flex;justify-content:space-between;align-items:baseline">${kH2('CLORO GÁS – TROCA DE CILINDRO')}<span style="font-size:13px;color:#4A5A73">${cil ? `em uso: nº ${E(cil.n)} desde ${desde(cil.em)} (${U.durTxt(U.minEntre(cil.em, U.agoraISO())).replace(/ \d+ min$/, '')})` : 'nenhum cilindro registrado'}</span></div>
-      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:end">
-        <label style="${lab}">Hora da troca <span style="color:#B42318;font-size:12px">* obrigatória</span><input type="time" id="chora" value="" style="height:48px;border-radius:10px;border:2px solid #C9D6E8;padding:0 12px;font-family:Inter,sans-serif;font-size:21px;font-weight:700;color:#1B2A44;min-width:0;box-sizing:border-box;width:100%"></label>
-        <label style="${lab}">Nº do cilindro novo <span style="color:#B42318;font-size:12px">* obrigatório</span><input id="cnum" inputmode="numeric" autocomplete="off" style="height:48px;border-radius:10px;border:2px solid #C9D6E8;padding:0 12px;font-family:Inter,sans-serif;font-size:21px;font-weight:700;color:#1B2A44;min-width:0;box-sizing:border-box;width:100%"></label>
-        ${btA('cloro', 'Registrar troca')}
+      <div style="display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px;align-items:start">
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="${lab}">Hora da troca <span style="color:#B42318;font-size:12px">* obrigatória</span><input type="time" id="chora" value="" style="height:46px;border-radius:10px;border:2px solid #C9D6E8;padding:0 12px;font-family:Inter,sans-serif;font-size:20px;font-weight:700;color:#1B2A44;min-width:0;box-sizing:border-box;width:100%"></label>
+          <label style="${lab}">Nº do cilindro novo <span style="color:#B42318;font-size:12px">* obrigatório</span><input id="cnum" inputmode="numeric" autocomplete="off" style="height:46px;border-radius:10px;border:2px solid #C9D6E8;padding:0 12px;font-family:Inter,sans-serif;font-size:20px;font-weight:700;color:#1B2A44;min-width:0;box-sizing:border-box;width:100%"></label>
+          ${btA('cloro', 'Registrar troca', 52)}
+        </div>
+        ${histCloro() || '<span style="font-size:14px;color:#4A5A73">Nenhuma abertura registrada.</span>'}
       </div>
     </section>
     <section style="background:#FFFFFF;border-radius:14px;padding:10px 16px;display:flex;align-items:center;gap:14px">
@@ -225,12 +264,27 @@ ROTAS.produtos = {
         <span style="font-size:15px;font-weight:700">${resumoEst}</span></div>
       <a href="#/estoque" style="height:54px;padding:0 16px;border-radius:12px;border:2px solid #003D90;color:#003D90;font-size:16px;font-weight:800;text-decoration:none;display:flex;align-items:center;white-space:nowrap">Abrir contagem ›</a>
     </section>
+    <section style="background:#FFFFFF;border-radius:14px;padding:8px 16px;display:flex;flex-direction:column;gap:8px">
+      <div style="display:flex;justify-content:space-between;align-items:baseline">${kH2(`CONSUMO DO MEU TURNO – ${E(t.turnos.length === 4 ? '24 h' : t.turnos.join(' + ').toUpperCase())} (kg)`)}<span style="font-size:13px;color:#4A5A73">só o que foi usado neste turno</span></div>
+      <div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) 150px;gap:8px;align-items:end">${CFG.produtos.map((p) => `<label style="${lab}"><span style="height:36px;line-height:18px;display:flex;flex-direction:column"><span>${p.l1}</span><span>${p.l2}</span></span>${kInp('k_' + p.id, c.kg[p.id], 'height:48px;font-size:21px;font-weight:700').replace('<input ', `<input aria-label="${p.l1} ${p.l2} (kg)" `)}</label>`).join('')}${btA('consumo', 'Salvar consumo<br>do turno', 52).replace('font-size:16px', 'font-size:15px')}</div>
+    </section>
+    <section style="background:#FFFFFF;border-radius:14px;padding:8px 16px;display:flex;flex-direction:column;gap:8px">
+      ${kH2(`CONSUMO DO DIA ${U.fmtDM(dia)} – SOMA DOS TURNOS (kg)`)}
+      <div style="display:grid;grid-template-columns:minmax(0,2.4fr) repeat(${CFG.produtos.length},minmax(0,1fr));font-size:14px;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden">${tab}</div>
+    </section>
   </main>`, `<footer style="padding:10px 28px 14px;background:#FFFFFF;border-top:1px solid #DCE3EE;display:flex;gap:14px;position:sticky;bottom:0"><button type="button" data-acao="voltar" data-para="#/painel" style="${KS.btVoltar}">Voltar</button>${kBtPri('Concluir')}</footer>`);
   },
   depois() {
     App.salvarAtual = async () => { if (await salvarConsumo(true) === false) return; if (await registrarCloro(true) === false) return; toast('Salvo.'); ir('#/painel'); };
   },
 };
+// histórico das aberturas de cilindro de cloro gás: 10 últimas, a mais nova em cima
+function histCloro() {
+  const l = S.lista('cloro').sort((a, b) => b.em.localeCompare(a.em)); const C = '92px 70px minmax(0,1fr) 112px';
+  if (!l.length) return '';
+  return `<div class="hcl">${HL_CAB(C, ['Abertura', 'Cilindro', 'Servidor', 'Tempo de uso'])}${l.slice(0, 10).map((x, i) => { const fim = i ? l[i - 1].em : U.agoraISO(); const dd = U.durTxt(U.minEntre(x.em, fim)).replace(/ \d+ min$/, '');
+    return HL(C, `<b>${U.fmtDM(x.em)} ${U.fmtHora(x.em)}</b><span style="font-weight:700;color:#003D90">nº ${E(x.n)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${E(nomeCurto(x.por))}</span><span style="text-align:right;white-space:nowrap;font-weight:${i ? 600 : 800};color:${i ? '#1B2A44' : '#14512B'}">${i ? dd : `em uso ${dd}`}</span>`).replace('min-height:30px', 'min-height:23px').replace('font-size:14px', 'font-size:13px');  }).join('')}</div>`;
+}
 // consumo do turno (botão próprio ou "Concluir")
 async function salvarConsumo(silencioso) {
   const t = meuTurno(); const r = lerVarios(CFG.produtos.map((p) => ['k_' + p.id, p.l1, 0, 100000, false])); if (r.erros.length) { await avisar(r.erros.join('\n')); return false; }
@@ -317,7 +371,12 @@ ROTAS.estoque = {
 const INP_T = 'height:54px;border-radius:10px;border:2px solid #C9D6E8;padding:0 12px;font-family:Inter,sans-serif;font-size:21px;font-weight:700;color:#1B2A44;min-width:0;box-sizing:border-box;width:100%;background:#FFFFFF';
 const LAB = 'display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:600';
 const BT_AZ = (acao, txt, st = '') => `<button type="button" data-acao="${acao}" style="height:54px;border-radius:12px;border:0;background:#003D90;color:#FFFFFF;font-family:Inter,sans-serif;font-size:17px;font-weight:800;cursor:pointer;${st}">${txt}</button>`;
-const BT_CORR = (acao, id, h = 34) => `<button type="button" data-acao="${acao}" data-id="${id}" style="height:${h}px;${h > 34 ? 'padding:0 12px;' : ''}border-radius:8px;border:2px solid #C9D6E8;background:#FFFFFF;color:#003D90;font-family:Inter,sans-serif;font-size:13px;font-weight:700;cursor:pointer">Corrigir</button>`;
+const BT_CORR = (acao, id, h = 28) => `<button type="button" data-acao="${acao}" data-id="${id}" style="height:${h}px;${h > 34 ? 'padding:0 12px;' : ''}border-radius:8px;border:2px solid #C9D6E8;background:#FFFFFF;color:#003D90;font-family:Inter,sans-serif;font-size:13px;font-weight:700;cursor:pointer">Corrigir</button>`;
+// linha compacta dos históricos (filtros, floculadores, cloro gás, recalque) – cabem sem rolar
+const HL = (cols, cel) => `<div class="hl" style="display:grid;grid-template-columns:${cols};gap:8px;padding:2px 0;min-height:30px;box-sizing:border-box;border-bottom:1px solid #EEF2F7;font-size:14px;align-items:center">${cel}</div>`;
+const HL_CAB = (cols, nomes) => `<div style="display:grid;grid-template-columns:${cols};gap:8px;padding:3px 0;font-size:12px;font-weight:800;letter-spacing:.3px;color:#003D90;border-bottom:2px solid #DCE3EE">${nomes.map((n) => `<span>${n}</span>`).join('')}</div>`;
+// tablet: histórico longo em duas colunas lado a lado (10 + 10), cada uma com o cabeçalho; PC: uma coluna
+const HL2 = (cab, linhas) => (PC ? cab + linhas.join('') : `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start">${[linhas.slice(0, Math.ceil(linhas.length / 2)), linhas.slice(Math.ceil(linhas.length / 2))].map((l) => `<div>${l.length ? cab + l.join('') : ''}</div>`).join('')}</div>`);
 function pintarEscolha(sel, alvo, on, off) { $$(sel).forEach((x) => { const s = x === alvo ? on : off; x.style.border = s[0]; x.style.background = s[1]; x.style.color = s[2]; if (s[3]) x.style.fontWeight = s[3]; x.setAttribute('aria-pressed', String(x === alvo)); }); }
 function procFiltro() { const i = $('#fini').value, f = $('#ffim').value, m = U.num($('[data-campo="fmin"]').value); const el = $('#fproc'); if (!el) return; const dur = i && f ? (U.hmMin(f) - U.hmMin(i) + 1440) % 1440 : null; el.innerHTML = dur !== null || m ? `Procedimento: ${dur !== null ? `${dur} min` : '—'} • retrolavagem: <b>${m !== null && !isNaN(m) ? `${U.fmtNum(m)} min` : '—'}</b>` : ''; }
 ROTAS.filtros = {
@@ -329,10 +388,10 @@ ROTAS.filtros = {
       const [bd, bg, cor] = hoje ? ['#2E8B57', '#E3F1E8', '#14512B'] : !u || dias >= 3 ? ['#E0A100', '#FFF1D6', '#7A4B00'] : ['#DCE3EE', '#FFFFFF', '#1B2A44'];
       return `<div style="border-radius:14px;border:3px solid ${bd};background:${bg};color:${cor};padding:14px 10px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center"><span style="font-size:24px;font-weight:800">F${f}</span><span style="font-size:13px;font-weight:800">${hoje ? '✓ LAVADO HOJE' : !u ? '⚠ sem registro' : dias >= 3 ? `⚠ há ${dias} dias` : 'filtrando'}</span><span style="font-size:12px;font-weight:500">${u ? (hoje ? `${U.fmtDM(u.data)} ${u.ini} • ${u.min} min` : `última: ${U.fmtDM(u.data)} ${u.ini}`) : '&nbsp;'}</span><span style="font-size:12px;font-weight:700">${u ? `👤 ${E(nomeCurto(u.por))}` : '&nbsp;'}</span></div>`;
     };
-    const h48 = todas.filter((x) => x.data >= U.addDias(U.hoje(), -2)).slice(0, 6);
+    const h20 = todas.slice(0, 20); const CF = PC ? '56px 74px 104px minmax(0,1fr) 60px 76px' : '50px minmax(0,1fr) 52px 70px';
     return kTela(kCab('Lavagem de filtros', `${dataLonga()} • ${E(quem())}`),
       `<main data-form style="flex:1;padding:16px 28px;display:flex;flex-direction:column;gap:12px">
-    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">${[1, 2, 3, 4].map(card).join('')}</div>
+    <div class="pc-full" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">${[1, 2, 3, 4].map(card).join('')}</div>
     <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px;border:2px solid #003D90">
       <h2 id="ftit" style="${KS.h2}">LANÇAR LAVAGEM DE FILTRO</h2>
       <div style="display:grid;grid-template-columns:200px;gap:12px;align-items:end"><label style="${LAB}">Dia<input type="date" id="fdia" value="${U.hoje()}" max="${U.hoje()}" style="${INP_T};font-size:17px"></label></div>
@@ -346,9 +405,10 @@ ROTAS.filtros = {
       <div id="fproc" style="font-size:14px;color:#0B3570"></div>
       ${BT_AZ('salvarfiltro', 'Salvar lavagem', 'height:64px;font-size:19px')}
     </section>
-    <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
-      ${kH2('LAVAGENS – ÚLTIMAS 48 h')}
-      ${h48.length ? h48.map((x) => `<div style="display:grid;grid-template-columns:64px 84px 120px 1fr 70px 80px;gap:8px;padding:8px 0;border-bottom:1px solid #EEF2F7;font-size:15px;align-items:center"><b>${U.fmtDM(x.data)}</b><span style="font-weight:700;color:#003D90">Filtro ${U.pad(x.filtro)}</span><span>${x.ini} – ${x.fim}</span><span style="color:#4A5A73;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${E(x.por)}</span><span style="text-align:right;font-weight:800">${x.min} min</span>${BT_CORR('corrfiltro', x.id)}</div>`).join('') : '<span style="font-size:14px;color:#4A5A73">Nenhuma lavagem nas últimas 48 h.</span>'}
+    <section class="pc-col2" style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
+      ${kH2('LAVAGENS – ÚLTIMOS 20 REGISTROS')}
+      <div class="hist20">${h20.length ? (PC ? HL2(HL_CAB(CF, ['Dia', 'Filtro', 'Procedimento', 'Servidor', 'Retrol.', '']), h20.map((x) => HL(CF, `<b>${U.fmtDM(x.data)}</b><span style="font-weight:700;color:#003D90">Filtro ${U.pad(x.filtro)}</span><span>${x.ini} – ${x.fim}</span><span style="color:#4A5A73;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${E(nomeCurto(x.por))}</span><span style="text-align:right;font-weight:800">${x.min} min</span>${BT_CORR('corrfiltro', x.id)}`)))
+        : HL2(HL_CAB(CF, ['Dia', 'Procedimento', 'Retrol.', '']), h20.map((x) => HL(CF, `<span style="line-height:1.15"><b>${U.fmtDM(x.data)}</b><br><b style="color:#003D90">F${x.filtro}</b></span><span style="line-height:1.15;min-width:0">${x.ini} – ${x.fim}<br><span style="color:#4A5A73;font-size:13px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${E(nomeCurto(x.por))}</span></span><span style="text-align:right;font-weight:800">${x.min} min</span>${BT_CORR('corrfiltro', x.id)}`)))) : '<span style="font-size:14px;color:#4A5A73">Nenhuma lavagem registrada.</span>'}</div>
     </section>
   </main>`, kRod('#/painel', kBtPri('Concluir')));
   },
@@ -377,10 +437,10 @@ ROTAS.floculador = {
     const ult = S.lista('floc').sort((a, b) => (b.data + b.ini).localeCompare(a.data + a.ini));
     const un = CFG.floc.unidades.map((u) => { const ab = flocAberto(u); const x = ult.find((y) => y.unidade === u);
       return `<button type="button" data-acao="flocu" data-u="${E(u)}" aria-pressed="false" style="border-radius:14px;border:3px solid #DCE3EE;background:#FFFFFF;color:#1B2A44;padding:14px 8px;display:flex;flex-direction:column;align-items:center;gap:4px;font-family:Inter,sans-serif;cursor:pointer"><span style="font-size:18px;font-weight:800">${E(u)}</span><span style="font-size:12px;font-weight:600">${ab ? `em serviço desde ${ab.data !== U.hoje() ? U.fmtDM(ab.data) + ' ' : ''}${ab.ini}` : x ? `última: ${U.fmtDM(x.data)}` : 'sem registro'}</span></button>`; }).join('');
-    const dur = (x) => (x.fim ? kDurHM((U.hmMin(x.fim) - U.hmMin(x.ini) + 1440) % 1440) : 'em serviço');
+    const dur = (x) => (x.fim ? kDurHM((U.hmMin(x.fim) - U.hmMin(x.ini) + 1440) % 1440) : 'em serviço'); const CL = PC ? '92px 118px minmax(0,1fr) 74px 76px' : '96px minmax(0,1fr) 70px';
     return kTela(kCab('Floculadores e decantadores', `${dataLonga()} • ${E(quem())}`),
       `<main data-form style="flex:1;padding:16px 28px;display:flex;flex-direction:column;gap:12px">
-    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">${un}</div>
+    <div class="pc-full" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">${un}</div>
     <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
       <h2 id="flt" style="${KS.h2}">REGISTRAR SERVIÇO – escolha a unidade acima</h2>
       <div style="display:flex;flex-wrap:wrap;gap:8px">${CFG.floc.servicos.map((sv) => `<button type="button" data-acao="flocs" data-s="${E(sv)}" aria-pressed="false" style="height:48px;padding:0 16px;border-radius:999px;border:2px solid #DCE3EE;background:#FFFFFF;color:#1B2A44;font-family:Inter,sans-serif;font-size:15px;font-weight:700;cursor:pointer">${E(sv)}</button>`).join('')}</div>
@@ -392,9 +452,10 @@ ROTAS.floculador = {
       <label style="${LAB}">Observações<input id="flobs" placeholder="opcional" style="${INP_T};font-size:17px;font-weight:500"></label>
       ${BT_AZ('salvarfloc', 'Registrar serviço')}
     </section>
-    <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
-      ${kH2('ÚLTIMOS SERVIÇOS')}
-      ${ult.length ? ult.slice(0, 6).map((x) => `<div style="display:grid;grid-template-columns:120px 140px 1fr 90px;gap:10px;padding:8px 0;border-bottom:1px solid #EEF2F7;font-size:15px"><b>${U.fmtDM(x.data)} ${x.ini}</b><span style="font-weight:700;color:#003D90">${E(x.unidade)}</span><span>${E(x.servico)} • ${E(nomeCurto(x.por))}</span><span style="text-align:right;font-weight:700">${dur(x)}</span></div>`).join('') : '<span style="font-size:14px;color:#4A5A73">Nenhum serviço registrado.</span>'}
+    <section class="pc-col2" style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
+      ${kH2('SERVIÇOS – ÚLTIMOS 20 REGISTROS')}
+      <div class="hist20">${ult.length ? (PC ? HL2(HL_CAB(CL, ['Início', 'Unidade', 'Serviço • servidor', 'Duração', '']), ult.slice(0, 20).map((x) => HL(CL, `<b>${U.fmtDM(x.data)} ${x.ini}</b><span style="font-weight:700;color:#003D90">${E(x.unidade)}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${E(x.servico)} • ${E(nomeCurto(x.por))}</span><span style="text-align:right;font-weight:700">${dur(x)}</span>${BT_CORR('corrfloc', x.id)}`)))
+        : HL2(HL_CAB(CL, ['Início', 'Unidade • serviço', '']), ult.slice(0, 20).map((x) => HL(CL, `<span style="line-height:1.2;white-space:nowrap"><b>${U.fmtDM(x.data)} ${x.ini}</b><br><span style="font-size:13px">${dur(x)}</span></span><span style="line-height:1.2;min-width:0"><b style="color:#003D90">${E(x.unidade)}</b><br><span style="font-size:13px;color:#4A5A73;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${E(x.servico)} • ${E(nomeCurto(x.por))}</span></span>${BT_CORR('corrfloc', x.id)}`)))) : '<span style="font-size:14px;color:#4A5A73">Nenhum serviço registrado.</span>'}</div>
     </section>
   </main>`, kRod('#/painel', kBtPri('Concluir')));
   },
@@ -406,7 +467,7 @@ async function salvarFloc() {
   if (erros.length) { await avisar(erros.join('\n')); return false; }
   const ant = ed ? S.get('floc', ed) : null; const dia = ant ? ant.data : U.hoje();
   await gravarComHistorico('floc', { id: ant ? ant.id : U.uid(), data: dia, unidade: u, servico: sv, ini, fim, obs: $('#flobs').value.trim(), por: quem(), em: U.agoraISO() }, ant, `${u} – ${sv} ${U.fmtDM(dia)} ${ini}–${fim || '…'}`);
-  toast(fim ? 'Serviço registrado.' : 'Serviço iniciado – lance o término quando terminar.'); render(); return true;
+  toast(App.floc.corr ? 'Serviço corrigido.' : fim ? 'Serviço registrado.' : 'Serviço iniciado – lance o término quando terminar.'); render(); return true;
 }
 
 /* ---------- 9 · Recalque Rio Maior (um toque, desfazer 60 s) – quadro 9 ---------- */
@@ -434,18 +495,18 @@ ROTAS.recalque = {
         <span style="font-size:13px;color:#4A5A73">${seg}mês: ${U.fmtNum(Math.round(horasMes))} h</span>
         <button type="button" data-acao="bomba" data-b="${E(b.nome)}" style="margin-top:4px;height:64px;border-radius:12px;border:0;background:${st[7]};color:#FFFFFF;font-family:Inter,sans-serif;font-size:19px;font-weight:800;cursor:pointer">${st[6]}</button></div>`;
     };
-    const ev = eventosBombas(7).slice(0, 8);
+    const ev = eventosBombas(36500).slice(0, 10); const CR = '104px 64px 84px minmax(0,1fr) 70px 76px';
     return kTela(kCab('Recalque Rio Maior', `${dataLonga()} • ${E(quem())}`),
       `<main style="flex:1;padding:16px 28px;display:flex;flex-direction:column;gap:12px">
     <section class="pc-full" style="background:#FFFFFF;border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:10px">
       ${kH2('QUADRO DAS MOTOBOMBAS – um toque liga ou desliga')}
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px">${CFG.bombas.map(card).join('')}</div>
     </section>
-    <div id="desfazer"></div>
-    <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
-      ${kH2('ACIONAMENTOS – ÚLTIMOS 7 DIAS')}
-      ${ev.length ? ev.map((e) => { const dur = e.tipo === 'des' ? kDurHM(U.minEntre(e.r.ligou, e.r.desligou)).replace(/ h 00$/, ' h') : '—';
-        return `<div style="display:grid;grid-template-columns:110px 70px 90px 1fr 70px 80px;gap:8px;padding:8px 0;border-bottom:1px solid #EEF2F7;font-size:15px;align-items:center"><b>${U.fmtDM(e.em)} ${U.fmtHora(e.em)}</b><span style="font-weight:700;color:#003D90">${E(e.r.bomba.split(' ')[0])}</span><span style="font-weight:700;color:${e.tipo === 'lig' ? '#14512B' : '#8A1C13'}">${e.tipo === 'lig' ? 'Ligou' : 'Desligou'}</span><span>${E(nomeCurto(e.tipo === 'lig' ? e.r.por : e.r.porDesl || e.r.por))}</span><span style="text-align:right;font-weight:700">${dur}</span><button type="button" data-acao="corrbomba" data-id="${e.r.id}" data-t="${e.tipo}" style="height:34px;border-radius:8px;border:2px solid #C9D6E8;background:#FFFFFF;color:#003D90;font-family:Inter,sans-serif;font-size:13px;font-weight:700;cursor:pointer">Corrigir</button></div>`; }).join('') : '<span style="font-size:14px;color:#4A5A73">Nenhum acionamento nos últimos 7 dias.</span>'}
+    <div id="desfazer" class="pc-full"></div>
+    <section class="pc-full" style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
+      ${kH2('ACIONAMENTOS – ÚLTIMOS 10 REGISTROS')}
+      <div>${ev.length ? HL_CAB(CR, ['Dia e hora', 'Bomba', 'Ação', 'Servidor', 'Duração', '']) + ev.map((e) => { const dur = e.tipo === 'des' ? kDurHM(U.minEntre(e.r.ligou, e.r.desligou)).replace(/ h 00$/, ' h') : '—';
+        return HL(CR, `<b>${U.fmtDM(e.em)} ${U.fmtHora(e.em)}</b><span style="font-weight:700;color:#003D90">${E(e.r.bomba.split(' ')[0])}</span><span style="font-weight:700;color:${e.tipo === 'lig' ? '#14512B' : '#8A1C13'}">${e.tipo === 'lig' ? 'Ligou' : 'Desligou'}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${E(nomeCurto(e.tipo === 'lig' ? e.r.por : e.r.porDesl || e.r.por))}</span><span style="text-align:right;font-weight:700">${dur}</span><button type="button" data-acao="corrbomba" data-id="${e.r.id}" data-t="${e.tipo}" style="height:28px;border-radius:8px;border:2px solid #C9D6E8;background:#FFFFFF;color:#003D90;font-family:Inter,sans-serif;font-size:13px;font-weight:700;cursor:pointer">Corrigir</button>`); }).join('') : '<span style="font-size:14px;color:#4A5A73">Nenhum acionamento registrado.</span>'}</div>
     </section>
   </main>`, kRod('#/painel', `<button type="button" data-acao="voltar" data-para="#/painel" style="${KS.btPri}">Concluir</button>`));
   },
@@ -473,6 +534,8 @@ async function corrigirBomba(id, tipo) {
 /* ---------- 10 · Horas adicionais ---------- */
 const HE_C = [['he50', 'HE 50%', 'horas', 24], ['he100', 'HE 100%', 'horas', 24], ['not', 'Ad. noturno', 'horas', 24], ['fer', 'Feriado', 'dias', 1]];
 const fmtHE = (k, v) => `${U.fmtNum(v)} ${k === 'fer' ? 'd' : 'h'}`;
+// justificativa das horas adicionais: lista fixa + "Outro" com texto (09/12); grava como "Outro: texto"
+const HJ_OUTRO = 'Outro (descrever)'; const HJ_PREF = 'Outro: ';
 ROTAS.horas = {
   html(dia) {
     dia = dia || U.hoje(); const mes = dia.slice(0, 7);
@@ -480,13 +543,15 @@ ROTAS.horas = {
     const tot = {}; for (const [k] of HE_C) tot[k] = doMes.reduce((s, x) => s + (x[k] || 0), 0);
     const [y, m] = mes.split('-').map(Number);
     const th = 'padding:6px;border-bottom:2px solid #DCE3EE', td = 'padding:8px 6px;border-bottom:1px solid #EEF2F7';
+    const outro = (r.just || '').startsWith(HJ_PREF);
     const resumo = (x) => HE_C.filter(([k]) => x[k]).map(([k, n]) => (k === 'not' ? `Not.: ${fmtHE(k, x[k])}` : `${n}: ${fmtHE(k, x[k])}`)).join(' • ');
     return kTela(kCab('Horas adicionais', `${E(quem())} • só as suas horas`),
       `<main data-form style="flex:1;padding:18px 28px;display:flex;flex-direction:column;gap:14px">
     <section style="background:#FFFFFF;border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:12px">
       <label style="${KS.lab6}">Dia trabalhado<input type="date" id="hdia" value="${dia}" max="${U.hoje()}" style="height:54px;border-radius:10px;border:2px solid #C9D6E8;padding:0 12px;font-family:Inter,sans-serif;font-size:20px;font-weight:700;color:#1B2A44;max-width:280px;background:#FFFFFF"></label>
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px">${HE_C.map(([k, n, u]) => `<label style="${LAB}">${n}${kInp(k, r[k], 'height:58px')}<span style="font-size:12px;font-weight:500;color:#5C6B82">${u}</span></label>`).join('')}</div>
-      <label style="${KS.lab6}">Justificativa <span style="color:#B42318;font-size:12px">* obrigatória</span>${kSelect('hjus', `<option value="">— escolha a justificativa —</option>${CFG.justHoras.map((j) => `<option${r.just === j ? ' selected' : ''}>${E(j)}</option>`).join('')}`, 'height:58px;font-size:18px')}</label>
+      <label style="${KS.lab6}">Justificativa <span style="color:#B42318;font-size:12px">* obrigatória</span>${kSelect('hjus', `<option value="">— escolha a justificativa —</option>${CFG.justHoras.map((j) => `<option${r.just === j ? ' selected' : ''}>${E(j)}</option>`).join('')}<option value="${HJ_OUTRO}"${outro ? ' selected' : ''}>${HJ_OUTRO}</option>`, 'height:58px;font-size:18px')}</label>
+      <label id="hjoutro" style="${KS.lab6}"${outro ? '' : ' hidden'}>Descreva a justificativa <span style="color:#B42318;font-size:12px">* obrigatória (mínimo 15 caracteres)</span><textarea id="hjtxt" rows="2" maxlength="300" style="border-radius:10px;border:2px solid #C9D6E8;padding:10px 12px;font-family:Inter,sans-serif;font-size:17px;color:#1B2A44;resize:vertical">${outro ? E(r.just.slice(HJ_PREF.length)) : ''}</textarea></label>
     </section>
     <section style="background:#FFFFFF;border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px">
       ${kH2(`MEU MÊS – ${U.meses[m - 1].toUpperCase()}/${y}`)}
@@ -499,9 +564,11 @@ ROTAS.horas = {
   },
   depois() {
     $('#hdia').onchange = (e) => { if (e.target.value) ir(`#/horas/${e.target.value}`); };
+    $('#hjus').onchange = (e) => { const o = e.target.value === HJ_OUTRO; $('#hjoutro').hidden = !o; if (o) $('#hjtxt').focus(); };
     App.salvarAtual = async () => {
-      const r = lerVarios(HE_C.map(([k, n, , mx]) => [k, n, 0, mx])); const just = $('#hjus').value; const dia = $('#hdia').value;
-      if (!just) r.erros.push('Justificativa: obrigatória.'); if (Object.values(r.v).every((x) => x === null)) r.erros.push('Lance pelo menos um valor.');
+      const r = lerVarios(HE_C.map(([k, n, , mx]) => [k, n, 0, mx])); let just = $('#hjus').value; const dia = $('#hdia').value;
+      if (!just) r.erros.push('Justificativa: obrigatória.');
+      if (just === HJ_OUTRO) { const tx = $('#hjtxt').value.trim().replace(/\s+/g, ' '); if (tx.length < 15) r.erros.push('Justificativa "Outro": descreva o motivo (mínimo 15 caracteres).'); just = HJ_PREF + tx; } if (Object.values(r.v).every((x) => x === null)) r.erros.push('Lance pelo menos um valor.');
       if (!Equipe.pos(quem()) || Equipe.pos(quem()) > 8) r.erros.push('Seu nome não está numa das 8 posições da equipe (fale com a chefia).');
       if (r.erros.length) return avisar(r.erros.join('\n'));
       const id = `${dia}|${quem()}`; const ant = S.get('horas', id);
@@ -514,9 +581,11 @@ ROTAS.horas = {
 /* ---------- 1d · Entrega do turno ---------- */
 const ITENS_ENTREGA = ['ETA limpa e organizada', 'Superfícies limpas, bancadas livres e itens pessoais guardados nos armários', 'Dosagens de produtos químicos conferidas', 'Tanques de produtos químicos preparados para o próximo turno, quando necessário', 'Filtros conferidos e/ou lavagens realizadas e lançadas', 'Sistema de cloro gás funcionando e operando'];
 function pendenciasTurno(t) {
-  const agora = U.agoraISO(); const fim = Turno.fimEfetivo(t) < agora ? Turno.fimEfetivo(t) : agora;
-  const tt = { ...t, fim };
-  const rs = Turno.slots(tt), qs = Turno.slotsQual(tt), ps = Turno.processos(t).filter((p) => p.janela.ini < agora);
+  const agora = U.agoraISO(); const fe = Turno.fimEfetivo(t); const fim = fe <= U.addHoras(agora, ANTEC_ENTREGA_MIN / 60) ? fe : agora; // (11/12) nos 15 min finais a última hora do turno já conta (reservação abre 15 min antes)
+  const tt = { ...t, fim, entrega: null }; // horas só até agora (ou até a saída)
+  // contingência (09/12): horas/turnos de controle de um período liberado pela administração não contam como pendência
+  const fora = (s) => !Contingencia.cobre(Hora.ISO(s.dia, s.h));
+  const rs = Turno.slots(tt).filter(fora), qs = Turno.slotsQual(tt).filter(fora), ps = Turno.processos(t).filter((p) => p.janela.ini < agora && !Contingencia.sobrepoe(p.janela.ini, p.janela.fim));
   return { res: [rs.filter((s) => Res.get(s.dia, s.h)).length, rs.length, rs.filter((s) => !Res.get(s.dia, s.h))], q: [qs.filter((s) => Q2.get(s.dia, s.h)).length, qs.length, qs.filter((s) => !Q2.get(s.dia, s.h))], p: [ps.filter((p) => Proc.get(p.dia, p.t)).length, ps.length, ps.filter((p) => !Proc.get(p.dia, p.t))] };
 }
 // contagem de estoque do sábado (a partir das 08:00) ainda não enviada no turno
@@ -560,15 +629,16 @@ ROTAS.entrega = {
     if (cil && cd >= 7 * 1440) cloroL.push(`<b style="color:#B42318">Cilindro em uso há ${U.durTxt(cd)} – troca próxima</b>`);
     const bombasL = [`No app agora: ${CFG.bombas.map((b) => { const l = lig.find((x) => mb(x.bomba) === mb(b.nome)); return l ? `<b style="color:#1E6B3A">${mb(b.nome)} LIGADA</b> desde ${desde(l.ligou)}` : `${mb(b.nome)} desligada`; }).join(' • ')}`];
     if (rec.length) bombasL.push(`Lançado no seu turno: ${rec.map((x) => `${mb(x.bomba)}${x.ligou > t.ini ? ` ligada às ${U.fmtHora(x.ligou)}` : ''}${x.desligou && x.desligou > t.ini ? `${x.ligou > t.ini ? ' •' : ''} desligada às ${U.fmtHora(x.desligou)}` : ''}`).join(' • ')}`);
-    return kTela(kCab('Entrega do turno', `${E(t.turnos.length === 4 ? 'Jornada 24 h' : t.turnos.join(' + '))} • ${E(quem())} • ${U.fmtHora(t.ini)}–${U.fmtHora(t.fim)}`).replace(`<div style="${KS.hora}">`, '<div style="font-size:26px;font-weight:800">'),
+    return kTela(kCab('Entrega do turno', `${E(t.turnos.length === 4 ? 'Jornada 24 h' : t.turnos.join(' + '))} • ${E(quem())} • ${U.fmtHora(t.ini)}–${U.fmtFim(t.fim)}`).replace(`<div style="${KS.hora}">`, '<div style="font-size:26px;font-weight:800">'),
       `<main style="flex:1;padding:14px 28px;display:flex;flex-direction:column;gap:10px">
-    <section style="background:#FFFFFF;border-radius:14px;padding:12px 18px;display:flex;flex-direction:column;gap:6px">
+    <section class="pc-full" style="background:#FFFFFF;border-radius:14px;padding:12px 18px;display:flex;flex-direction:column;gap:6px">
       <h2 style="margin:0;font-size:15px;font-weight:700;letter-spacing:.8px;color:#003D90">LANÇAMENTOS DO SEU TURNO</h2>${linhas.join('')}
     </section>
+    <div class="ent-esp pc-full" style="height:6px"></div>
     ${c ? '' : caixaConf('consumo', 'NENHUM CONSUMO DE PRODUTOS QUÍMICOS LANÇADO NESTE TURNO', [], '✓ OK – não houve consumo', '#/produtos', 'Voltar e lançar o consumo ›').replace(`style="${CX_AMB}"`, `style="${CX_AMB};gap:6px"`)}
-    ${caixaConf('cloro', 'CLORO GÁS – HOUVE ABERTURA DE CILINDRO NO SEU TURNO?', cloroL, abriu.length ? '✓ OK – abertura lançada' : '✓ OK – não houve abertura', '#/produtos', 'Voltar e lançar a abertura ›')}
+    ${caixaConf('cloro', 'CLORO GÁS – HOUVE ABERTURA DE CILINDRO NO SEU TURNO?', cloroL, '✓ OK – situação confere', '#/produtos', 'Voltar e lançar a abertura ›')}
     ${caixaConf('bombas', 'MOTOBOMBAS – A SITUAÇÃO DAS BOMBAS CONFERE?', bombasL, '✓ OK – situação confere', '#/recalque', 'Voltar e lançar situação atual ›')}
-    <section role="alert" id="cx_eta" style="background:#FFF8E6;border:3px solid #E0A100;border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:6px">
+    <section role="alert" id="cx_eta" class="pc-col2" style="background:#FFF8E6;border:3px solid #E0A100;border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:6px">
       <h2 class="cz-cor" style="margin:0;font-size:14px;font-weight:800;letter-spacing:.8px;color:#7A4B00">ENTREGA DA ETA <span style="font-size:12px;letter-spacing:0">rotina operacional</span></h2>
       <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:72px;gap:6px">${ITENS_ENTREGA.map((x, i) => `<div style="display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.7);border-radius:8px;padding:6px 8px;min-height:52px;box-sizing:border-box;font-size:13px;font-weight:600;line-height:1.25"><span class="cz-num" style="flex:none;width:20px;height:20px;border-radius:50%;background:#7A4B00;color:#FFFFFF;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center">${i + 1}</span><span>${E(x)}</span></div>`).join('')}</div>
       <button type="button" data-acao="entok" data-k="eta" aria-pressed="false" style="margin-top:4px;height:52px;border-radius:12px;border:3px solid #E0A100;background:#FFFFFF;color:#7A4B00;font-family:Inter,sans-serif;font-size:17px;font-weight:800;display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer"><span style="width:26px;height:26px;border-radius:8px;border:2px solid #E0A100;background:#FFFFFF;color:#FFFFFF;display:flex;align-items:center;justify-content:center"></span>Entrega da ETA conferida <span style="font-size:13px;color:#B42318">* obrigatório</span></button>
@@ -578,9 +648,11 @@ ROTAS.entrega = {
       `<footer style="background:#FFFFFF;border-top:1px solid #DCE3EE;padding:16px 28px;display:flex;gap:12px;position:sticky;bottom:0"><button type="button" data-acao="voltar" data-para="#/painel" style="${KS.btVoltar};height:64px">Voltar</button><button type="button" data-acao="entregar" style="${KS.btPri};height:64px">Entregar o turno</button></footer>`);
   },
   depois() {
-    const t = meuTurno(); const fimH = horaCheia(U.agoraISO()) < t.fim ? horaCheia(U.agoraISO()) : t.fim;
+    const t = meuTurno(); const fimH = fimEntrega(t);
     const hj = U.minEntre(t.ini, fimH) / 60;
-    if (hj < 6) $('#ejust').innerHTML = `<section role="alert" style="background:#FFF8E6;border:3px solid #E0A100;border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:6px"><span style="font-size:15px;font-weight:800;color:#7A4B00">⚠ ENTREGA ANTES DO PREVISTO: TURNO DE ${U.fmtNum(hj)} h – ABAIXO DE 6 h (inconformidade) <span style="font-size:12px;color:#B42318">* justificativa obrigatória</span></span><textarea id="ejtxt" rows="1" placeholder="Escreva o motivo (mínimo 15 caracteres)" style="border-radius:10px;border:2px solid #E0A100;padding:8px 12px;font-family:Inter,sans-serif;font-size:16px;color:#1B2A44;resize:none"></textarea></section>`;
+    // (14/12, Bruno) turno planejado abaixo de 6 h e justificado no início: na entrega no término previsto, aproveita a justificativa do início
+    if (hj < 6 && t.just6h && fimH === t.fim) { $('#ejust').innerHTML = `<section style="background:#F3F6FA;border:2px solid #C9D6E8;border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:4px"><span style="font-size:14px;font-weight:800;color:#003D90">TURNO DE ${U.fmtNum(hj)} h – ABAIXO DE 6 h, JUSTIFICADO NO INÍCIO</span><span style="font-size:14px;color:#4A5A73">"${E(t.just6h)}"</span></section>`; return; }
+    if (hj < 6) $('#ejust').innerHTML = `<section role="alert" style="background:#FFF8E6;border:3px solid #E0A100;border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:6px"><span style="font-size:15px;font-weight:800;color:#7A4B00">⚠ ENTREGA ANTES DO PREVISTO: TURNO DE ${U.fmtNum(hj)} h – ABAIXO DE 6 h <span style="font-size:12px;color:#B42318">* justificativa obrigatória</span></span>${U.minEntre(t.ini, t.fim) >= 360 ? `<span style="font-size:13px;color:#4A5A73">Com tudo lançado, a entrega a partir das ${U.fmtHora(U.addHoras(t.fim, -ANTEC_ENTREGA_MIN / 60))} (${ANTEC_ENTREGA_MIN} min antes do término previsto ${U.fmtFim(t.fim)}) não pede esta justificativa.</span>` : ''}<textarea id="ejtxt" rows="1" placeholder="Escreva o motivo (mínimo 15 caracteres)" style="border-radius:10px;border:2px solid #E0A100;padding:8px 12px;font-family:Inter,sans-serif;font-size:16px;color:#1B2A44;resize:none"></textarea></section>`;
   },
 };
 // marca uma caixa de confirmação como conferida (verde, com hora e quem)
@@ -597,14 +669,54 @@ async function entregarTurno() {
   const t = meuTurno(); const e = App.ent; const falta = [];
   if (!e.consumo) falta.push('produtos químicos'); if (!e.cloro) falta.push('cloro gás'); if (!e.bombas) falta.push('motobombas'); if (!e.eta) falta.push('"Entrega da ETA conferida"');
   if (falta.length) return avisar(`Confirme antes de entregar: ${falta.join(', ')}.`);
-  const fimH = horaCheia(U.agoraISO()) < t.fim ? horaCheia(U.agoraISO()) : t.fim;
-  const j = $('#ejtxt'); if (j && j.value.trim().length < 15) return avisar('Escreva a justificativa (mínimo 15 caracteres).');
-  const pd = pendenciasTurno({ ...t, fim: fimH });
+  const fimH = fimEntrega(t); const abaixo6 = U.minEntre(t.ini, fimH) / 60 < 6 && !(t.just6h && fimH === t.fim); // (14/12) justificado no início e entregue no término: não pede de novo
+  const j = abaixo6 ? $('#ejtxt') : null; // (11/12) dentro dos 15 min finais não pede justificativa, mesmo que a tela tenha sido aberta antes
+  if (abaixo6 && (!j || j.value.trim().length < 15)) { if (!j) ir('#/entrega'); return avisar('Entrega antes do previsto (turno abaixo de 6 h): escreva a justificativa (mínimo 15 caracteres).'); }
+  const pd = pendenciasTurno({ ...t, entrega: { fimHora: fimH } });
   const pend = [...pd.res[2].map((s) => `reservação ${U.fmtDM(s.dia)} ${Hora.rotulo(s.h)}`), ...pd.q[2].map((s) => `qualidade ${U.fmtDM(s.dia)} ${Hora.rotulo(s.h)}`), ...pd.p[2].map((p) => `processo ${U.fmtDM(p.dia)} ${Hora.TURNOS[p.t]}`)];
-  t.entrega = { em: U.agoraISO(), fimHora: fimH, pend, conf: { consumo: App.ent.consumoOk ? 'não houve consumo' : 'lançado', cloro: true, bombas: true, eta: true }, just: j ? j.value.trim() : null };
+  // regra (08/12): com lançamento pendente a entrega fica bloqueada até justificar e dar nova ciência
+  let jp = null;
+  if (pend.length) { jp = await janelaPendencias(pd); if (!jp) return; }
+  t.entrega = { em: U.agoraISO(), fimHora: fimH, pend, conf: { consumo: App.ent.consumoOk ? 'não houve consumo' : 'lançado', cloro: true, bombas: true, eta: true }, just: j ? j.value.trim() : null, ...(jp ? { justPend: jp.txt, cienciaPend: jp.em } : {}) };
   await S.salvar('turnos', t); await S.setKV('turnoAtual', null);
-  await S.registrar('entrega', quem(), `entregou o turno às ${U.fmtHora(t.entrega.em)} • ${pend.length ? `${pend.length} pendência(s): ${pend.join(', ')}` : 'tudo lançado'}${t.entrega.just ? ' • turno < 6 h: ' + t.entrega.just : ''}`);
+  if (jp) await S.registrar('entrega', quem(), `entrega bloqueada por ${pend.length} pendência(s) • justificativa: "${jp.txt}" • nova ciência às ${U.fmtHora(jp.em)}`);
+  await S.registrar('entrega', quem(), `entregou o turno às ${U.fmtHora(t.entrega.em)} • ${pend.length ? `${pend.length} pendência(s) justificada(s): ${pend.join(', ')}` : 'tudo lançado'}${t.entrega.just ? ' • turno < 6 h: ' + t.entrega.just : ''}`);
   await Sessao.sair('entregou o turno'); toast('Turno entregue.'); ir('#/login');
+}
+
+// janela de bloqueio da entrega: lista as pendências, pede justificativa escrita e nova ciência do operador
+function janelaPendencias(pd) {
+  return new Promise((ok) => {
+    const m = $('#modal');
+    const grupo = (tit, feitos, total, itens) => itens.length ? `<div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid #F3C5C1;border-radius:10px;background:#FFF7F6">
+      <div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;color:#8A1C13"><span>${tit}</span><span>${feitos} de ${total} • faltam ${itens.length}</span></div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">${itens.map((x) => `<span style="padding:4px 9px;border-radius:7px;background:#FDE8E7;color:#8A1C13;font-size:14px;font-weight:700">${x}</span>`).join('')}</div></div>` : '';
+    const lista = grupo('Reservação', pd.res[0], pd.res[1], pd.res[2].map((x) => `${U.fmtDM(x.dia)} ${Hora.rotulo(x.h)}`))
+      + grupo('Qualidade 2 em 2 h', pd.q[0], pd.q[1], pd.q[2].map((x) => `${U.fmtDM(x.dia)} ${Hora.rotulo(x.h)}`))
+      + grupo('Processo e análises', pd.p[0], pd.p[1], pd.p[2].map((x) => `${U.fmtDM(x.dia)} ${Hora.TURNOS[x.t]}`));
+    m.innerHTML = `<div style="position:fixed;inset:0;background:rgba(11,25,48,.55);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px;font-family:Inter,sans-serif"><section role="dialog" aria-modal="true" aria-labelledby="jptit" style="width:680px;max-width:100%;max-height:calc(100vh - 40px);overflow:auto;background:#FFFFFF;border-radius:18px;padding:22px 24px;display:flex;flex-direction:column;gap:14px;box-shadow:0 18px 50px rgba(0,0,0,.35);border-top:8px solid #B42318">
+      <h2 id="jptit" style="margin:0;font-size:22px;font-weight:800;color:#B42318">⛔ Entrega bloqueada – lançamentos pendentes</h2>
+      <div style="font-size:15px;color:#4A5A73;line-height:1.4">O turno só pode ser entregue com reservação, qualidade 2 em 2 h e processo e análises lançados. Lance o que falta ou justifique para entregar.</div>
+      ${lista}
+      <label style="display:flex;flex-direction:column;gap:6px;font-size:15px;font-weight:700;color:#1B2A44">Justificativa das pendências <span style="font-size:12px;color:#B42318;font-weight:700">* obrigatória – mínimo 15 caracteres</span>
+        <textarea id="jptxt" rows="3" maxlength="400" style="border-radius:10px;border:2px solid #C9D6E8;padding:10px 12px;font-family:Inter,sans-serif;font-size:16px;color:#1B2A44;resize:vertical"></textarea></label>
+      <button type="button" id="jpcie" aria-pressed="false" style="min-height:52px;border-radius:12px;border:3px solid #E0A100;background:#FFF8E6;color:#7A4B00;font-family:Inter,sans-serif;font-size:16px;font-weight:800;display:flex;align-items:center;gap:10px;padding:8px 14px;text-align:left;cursor:pointer"><span id="jpbox" style="flex:0 0 26px;width:26px;height:26px;border-radius:8px;border:2px solid #E0A100;background:#FFFFFF;display:flex;align-items:center;justify-content:center"></span><span>Ciente: entrego o turno com estas pendências; a justificativa fica registrada em meu nome <span style="font-size:12px;color:#B42318">* obrigatório</span></span></button>
+      <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:12px"><button type="button" id="jpvolta" style="height:58px;border-radius:12px;border:2px solid #C9D6E8;background:#FFFFFF;color:#1B2A44;font-family:Inter,sans-serif;font-size:17px;font-weight:700;cursor:pointer">Voltar e lançar</button><button type="button" id="jpent" disabled style="height:58px;border-radius:12px;border:0;background:#9AA8BD;color:#FFFFFF;font-family:Inter,sans-serif;font-size:17px;font-weight:800;cursor:not-allowed">Entregar com justificativa</button></div>
+    </section></div>`;
+    let cienteEm = null;
+    const tx = $('#jptxt'), bc = $('#jpcie'), be = $('#jpent');
+    const atual = () => { const pode = tx.value.trim().length >= 15 && !!cienteEm; be.disabled = !pode; be.style.background = pode ? '#003D90' : '#9AA8BD'; be.style.cursor = pode ? 'pointer' : 'not-allowed'; };
+    tx.oninput = atual;
+    bc.onclick = () => {
+      cienteEm = cienteEm ? null : U.agoraISO(); bc.setAttribute('aria-pressed', cienteEm ? 'true' : 'false');
+      bc.style.borderColor = cienteEm ? '#1E6B3A' : '#E0A100'; bc.style.background = cienteEm ? '#E3F1E8' : '#FFF8E6'; bc.style.color = cienteEm ? '#14512B' : '#7A4B00';
+      const bx = $('#jpbox'); bx.style.borderColor = cienteEm ? '#1E6B3A' : '#E0A100'; bx.style.background = cienteEm ? '#1E6B3A' : '#FFFFFF'; bx.style.color = '#FFFFFF'; bx.textContent = cienteEm ? '✓' : '';
+      atual();
+    };
+    $('#jpvolta').onclick = () => { m.innerHTML = ''; ok(null); };
+    be.onclick = () => { if (be.disabled) { if (tx.value.trim().length < 15) tx.classList.add('erro'); return; } m.innerHTML = ''; ok({ txt: tx.value.trim(), em: cienteEm }); };
+    tx.focus();
+  });
 }
 
 /* ---------- 2c–2e · tabelas de consulta ---------- */
@@ -646,7 +758,7 @@ ROTAS.tabela = {
     <section class="pc-full" style="background:#FFF8E6;border:3px solid #E0A100;border-radius:14px;padding:10px 14px;font-size:16px;font-weight:700;color:#7A4B00">${topo}</section>
     <section class="pc-full" style="background:#FFFFFF;border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:6px">
       <h2 style="margin:0;font-size:15px;font-weight:800;color:#003D90">${tit}</h2>
-      <div style="display:grid;grid-template-columns:${cols};font-size:14px;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden">${corpo}</div>
+      <div class="pc-tab" style="display:grid;grid-template-columns:${cols};font-size:14px;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden">${corpo}</div>
       <span style="font-size:12px;color:#4A5A73">${nota}</span>
     </section>
   </main>`, `<footer style="padding:12px 24px 18px;background:#FFFFFF;border-top:1px solid #DCE3EE;display:flex;position:sticky;bottom:0"><button type="button" data-acao="voltar" data-para="#/painel" style="${KS.btVoltar};height:58px">Voltar</button></footer>`);
@@ -680,7 +792,7 @@ function descFora(lado, k, v) {
 }
 function etaBotoes(n, dia, modo) {
   return `<div style="display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px">${ETAS.map((_, i) => {
-    const k = i + 1; const q = S.get('qual', `${k}|${dia}`); let st, c;
+    const k = i + 1; let q = S.get('qual', `${k}|${dia}`); if (qualRestrita(k) && dia !== U.hoje() && !qualAberta(q)) q = null; let st, c;
     if (modo === 'hoje') { st = k === n ? 'editando' : q && q.por ? '✓ gravada' : 'sem lançamento'; c = k === n ? 'sel' : q && q.por ? 'ok' : 'vaz'; }
     else { const pend = q && MICRO.some((m) => q[m + 'Inc'] && (q[m] === undefined || q[m] === null)); st = k === n ? 'lançando' : !q ? '—' : pend ? '⏳ aguardando' : '✓ completo'; c = k === n ? 'sel' : !q ? 'vaz' : pend ? 'pend' : 'ok'; }
     const [bd, bg, cor] = { ok: ['#9CCBAE', '#E3F1E8', '#14512B'], sel: ['#003D90', '#003D90', '#FFFFFF'], vaz: ['#DCE3EE', '#FFFFFF', '#4A5A73'], pend: ['#E0A100', '#FFF1D6', '#7A4B00'] }[c];
@@ -692,9 +804,34 @@ function linhaDiaBusca(dia, extra = '', ordem = 'antes') {
   const campo = `<label style="${LAB}">Dia da coleta<input type="date" id="qdia" value="${dia}" max="${U.hoje()}" style="height:50px;border-radius:10px;border:2px solid ${ordem === 'antes' ? '#C9D6E8' : '#003D90'};padding:0 12px;font-family:Inter,sans-serif;font-size:18px;font-weight:700;color:#1B2A44;min-width:0;box-sizing:border-box;width:100%;background:#FFFFFF"></label><button type="button" data-acao="qbuscar" style="height:50px;border-radius:12px;border:2px solid #003D90;background:#FFFFFF;color:#003D90;font-family:Inter,sans-serif;font-size:17px;font-weight:700;cursor:pointer">Buscar dia</button>`;
   return ordem === 'antes' ? `<div style="display:grid;grid-template-columns:1fr 230px 150px;gap:10px;align-items:end">${extra || '<span></span>'}${campo}</div>` : `<div style="display:grid;grid-template-columns:230px 150px 1fr;gap:10px;align-items:end">${campo}${extra}</div>`;
 }
+/* (09/12, Bruno) QUALIDADE DA ÁGUA – ETAs 2 a 10 com acesso restrito para operadores e laboratório:
+   sem busca de dias anteriores; o lançamento fica visível/editável só por 24 h depois da gravação;
+   coliformes: só a lista "resultados para lançar" (ETA, data da coleta e Ausente/Presente), que some ao lançar.
+   O histórico completo fica só na Administração (Qualidade da água – correções) e no arquivo do mês. ETA 1 sem mudança. */
+const QJAN_H = 24;
+const qualRestrita = (n) => n >= 2;
+const qualAberta = (q) => !!(q && q.em && U.agoraISO() < U.addHoras(q.em, QJAN_H));
+const qualPendente = (q) => !!q && MICRO.some((c) => q[c + 'Inc'] && (q[c] === undefined || q[c] === null) && U.agoraISO() < U.addHoras(q[c + 'Inc'], 48));
+function qualRecentes() { return S.lista('qual').filter((q) => qualRestrita(q.n) && qualAberta(q)).sort((a, b) => b.em.localeCompare(a.em)); }
+function blocoQualRestrito() {
+  const pend = coliformesPend().filter((x) => qualRestrita(x.eta)); const rec = qualRecentes();
+  const it = (href, a, b, cor) => `<a href="${href}" style="display:flex;justify-content:space-between;gap:8px;align-items:center;text-decoration:none;border-radius:10px;padding:6px 10px;background:${cor[0]};border:2px solid ${cor[1]};color:${cor[2]};font-size:14px;font-weight:700"><span>${a}</span><span style="font-size:12px;font-weight:600">${b}</span></a>`;
+  return `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+    <section style="background:#FFFFFF;border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:6px"><b style="font-size:12px;letter-spacing:.4px;color:#7A4B00">RESULTADOS DE COLIFORMES PARA LANÇAR</b>${pend.length ? pend.slice(0, 4).map((x) => it(`#/qualidade/${x.eta}/${x.dia}/res`, `ETA ${x.eta} • coleta ${U.fmtDM(x.dia)}`, `até ${U.fmtDM(x.prazo)} ${U.fmtHora(x.prazo)} ›`, ['#FFF1D6', '#E0A100', '#7A4B00'])).join('') : '<span style="font-size:13px;color:#4A5A73">Nenhum resultado para lançar.</span>'}</section>
+    <section style="background:#FFFFFF;border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:6px"><b style="font-size:12px;letter-spacing:.4px;color:#003D90">LANÇADOS NAS ÚLTIMAS 24 h</b>${rec.length ? rec.slice(0, 4).map((q) => it(`#/qualidade/${q.n}/${q.dia}`, `ETA ${q.n} • ${U.fmtDM(q.dia)}`, `alterar até ${U.fmtDM(U.addHoras(q.em, QJAN_H))} ${U.fmtHora(U.addHoras(q.em, QJAN_H))} ›`, ['#EAF2FF', '#C9D6E8', '#003D90'])).join('') : '<span style="font-size:13px;color:#4A5A73">Nenhum lançamento nas últimas 24 h.</span>'}</section>
+  </div>`;
+}
 ROTAS.qualidade = {
-  html(n = '1', dia) {
+  html(n = '1', dia, modo) {
     n = Number(n) || 1; dia = dia || U.hoje(); if (dia > U.hoje()) dia = U.hoje();
+    if (qualRestrita(n)) { // ETAs 2 a 10: só hoje, lançamento das últimas 24 h ou resultado de coliforme pendente
+      const q = S.get('qual', `${n}|${dia}`);
+      if (modo === 'res' && qualPendente(q)) return telaQualResultado(n, dia);
+      if (dia !== U.hoje() && !qualAberta(q)) { if (qualPendente(q)) return telaQualResultado(n, dia); dia = U.hoje(); }
+      let h = telaQualHoje(n, dia);
+      if (Equipe.ehLab(quem())) h = h.split('data-acao="voltar" data-para="#/painel"').join('data-acao="sair"').replace(`data-acao="sair" style="${KS.btVoltar}">Voltar<`, `data-acao="sair" style="${KS.btVoltar}">Sair<`);
+      return h;
+    }
     let h = dia < U.hoje() ? telaQualResultado(n, dia) : telaQualHoje(n, dia);
     // laboratório: não tem painel; o Voltar da tela inicial dele vira Sair
     if (Equipe.ehLab(quem()) && dia >= U.hoje()) h = h.split('data-acao="voltar" data-para="#/painel"').join('data-acao="sair"').replace(`data-acao="sair" style="${KS.btVoltar}">Voltar<`, `data-acao="sair" style="${KS.btVoltar}">Sair<`);
@@ -702,7 +839,7 @@ ROTAS.qualidade = {
   },
   depois() {
     const vai = () => { const d = $('#qdia').value; if (d) ir(`#/qualidade/${App.ql.n}/${d}`); };
-    $('#qdia').onchange = vai; App.qlBuscar = vai;
+    if ($('#qdia')) { $('#qdia').onchange = vai; App.qlBuscar = vai; } else App.qlBuscar = null;
     if (App.ql.modo === 'hoje') { $$('[data-campo^="s_"],[data-campo^="r_"]').forEach((x) => x.addEventListener('input', avisoQual)); avisoQual(); App.salvarAtual = salvarQualHoje; }
     else App.salvarAtual = salvarQualResultado;
   },
@@ -711,7 +848,7 @@ function telaQualHoje(n, dia) {
   const id = `${n}|${dia}`; const q = S.get('qual', id) || {}; const e1 = n === 1 ? eta1Saida(dia) : null;
   App.ql = { n, dia, modo: 'hoje', micro: {} }; for (const c of MICRO) App.ql.micro[c] = microDe(q, c);
   const col = coliformesPend().filter((x) => x.dia < dia);
-  const caixaCol = col.length ? `<a href="#/qualidade/${col[0].eta}/${col[0].dia}" style="text-decoration:none;background:#FFF1D6;border:2px solid #E0A100;border-radius:12px;padding:8px 12px;color:#7A4B00;font-size:14px;font-weight:700;display:flex;flex-direction:column;gap:2px"><span>⏳ ${col.length} ${col.length > 1 ? 'resultados' : 'resultado'} de coliformes para lançar</span><span style="font-weight:500">${[...new Set(col.map((x) => `ETA ${x.eta}`))].join(col.length > 2 ? ', ' : ' e ')} – coleta de ${[...new Set(col.map((x) => U.fmtDM(x.dia)))].join(', ')} • abrir ›</span></a>` : '';
+  const caixaCol = col.length ? `<a href="#/qualidade/${col[0].eta}/${col[0].dia}${col[0].eta >= 2 ? '/res' : ''}" style="text-decoration:none;background:#FFF1D6;border:2px solid #E0A100;border-radius:12px;padding:8px 12px;color:#7A4B00;font-size:14px;font-weight:700;display:flex;flex-direction:column;gap:2px"><span>⏳ ${col.length} ${col.length > 1 ? 'resultados' : 'resultado'} de coliformes para lançar</span><span style="font-weight:500">${[...new Set(col.map((x) => `ETA ${x.eta}`))].join(col.length > 2 ? ', ' : ' e ')} – coleta de ${[...new Set(col.map((x) => U.fmtDM(x.dia)))].join(', ')} • abrir ›</span></a>` : '';
   const celMicro = (c, travado) => { const v = App.ql.micro[c]; const tx = microTxt(v); const pres = v === 1 || v === '1';
     return travado ? `<span style="${INP_Q};display:flex;align-items:center;background:#EEF2F7;color:#4A5A73;font-size:16px">${tx || '—'}</span>`
       : `<button type="button" data-acao="qinc" data-c="${c}" aria-pressed="${v === 'inc'}" style="${INP_Q};background:#FFFFFF;text-align:left;font-family:Inter,sans-serif;font-size:16px;cursor:pointer;${pres ? 'border-color:#B42318;background:#FDE8E7;color:#8A1C13;' : v === 'inc' ? '' : 'color:#8798B0;font-weight:600;'}">${tx || '+ incubando'}</button>`; };
@@ -727,10 +864,10 @@ function telaQualHoje(n, dia) {
   }).join('');
   return kTela(kCab('Qualidade da água', `${dataLonga()} • ${E(quem())} • lançamentos de hoje`),
     `<main data-form style="flex:1;padding:14px 28px;display:flex;flex-direction:column;gap:12px">
-    ${linhaDiaBusca(dia, caixaCol, 'antes')}
+    ${qualRestrita(n) ? blocoQualRestrito() : linhaDiaBusca(dia, caixaCol, 'antes')}
     ${etaBotoes(n, dia, 'hoje')}
     <section style="background:#FFFFFF;border-radius:14px;padding:12px 16px;display:flex;flex-direction:column;gap:6px">
-      <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="${KS.h2};font-size:17px">${E(nomeEta(n).toUpperCase())} • ${U.fmtData(dia)}</h2><span style="font-size:13px;color:#4A5A73">pode alterar até 23:59 de hoje</span></div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="${KS.h2};font-size:17px">${E(nomeEta(n).toUpperCase())} • ${U.fmtData(dia)}</h2><span style="font-size:13px;color:#4A5A73">${qualRestrita(n) ? (q.em ? `pode ver e alterar até ${U.fmtDM(U.addHoras(q.em, QJAN_H))} ${U.fmtHora(U.addHoras(q.em, QJAN_H))}` : 'depois de gravar, fica disponível por 24 h') : 'pode alterar até 23:59 de hoje'}</span></div>
       <div style="display:grid;grid-template-columns:140px 52px minmax(0,1fr) minmax(0,1fr) 176px;gap:8px;padding:6px 0;border-bottom:2px solid #DCE3EE;font-size:12px;font-weight:800;color:#4A5A73;letter-spacing:.4px"><span>PARÂMETRO</span><span>UN.</span><span style="color:#003D90">SAÍDA DO RESERVATÓRIO</span><span style="color:#003D90">REDE DE DISTRIBUIÇÃO</span><span>PORTARIA GM/MS 888/2021</span></div>
       ${linhas}
       ${e1 ? '<span style="font-size:12px;color:#4A5A73">ETA 1 – saída do reservatório: vem da Qualidade 2 em 2 h e do Processo (não se digita de novo).</span>' : ''}
@@ -766,7 +903,8 @@ function confirmarQual(titulo, sub, linhas, foraMsg) {
   });
 }
 async function salvarQualHoje() {
-  const { n, dia } = App.ql; const defs = []; for (const lado of n === 1 ? ['r'] : ['s', 'r']) for (const c of QP) defs.push([`${lado}_${c[0]}`, `${lado === 's' ? 'Saída' : 'Rede'} – ${c[1]}`, c[2], c[3], false]);
+  const { n, dia } = App.ql; const defs = [];
+  if (qualRestrita(n) && dia !== U.hoje() && !qualAberta(S.get('qual', `${n}|${dia}`))) { avisar('O prazo de 24 h para alterar este lançamento terminou.'); return ir(`#/qualidade/${n}`); } for (const lado of n === 1 ? ['r'] : ['s', 'r']) for (const c of QP) defs.push([`${lado}_${c[0]}`, `${lado === 's' ? 'Saída' : 'Rede'} – ${c[1]}`, c[2], c[3], false]);
   const r = lerVarios(defs.filter((d) => $(`[data-campo="${d[0]}"]`))); if (r.erros.length) return avisar(r.erros.join('\n'));
   const e1 = n === 1 ? eta1Saida(dia) : null; const fora = [];
   const fmt = (lado, k) => { if (k === 'col' || k === 'ecoli') { const v = lado === 's' && e1 ? e1[k] : App.ql.micro[`${lado}_${k}`]; return { t: microTxt(v) || '—', fora: v === 1 || v === '1' }; }
@@ -777,9 +915,9 @@ async function salvarQualHoje() {
   const id = `${n}|${dia}`; const ant = S.get('qual', id); const reg = { ...(ant || { id, n, dia }) };
   for (const [k, v] of Object.entries(r.v)) if (v !== null) reg[k] = v;
   for (const [c, m] of Object.entries(App.ql.micro)) { if (n === 1 && c.startsWith('s_')) continue; if (m === 'inc' && !reg[c + 'Inc'] && (reg[c] === undefined || reg[c] === null)) { reg[c + 'Inc'] = U.agoraISO(); reg[c + 'IncPor'] = quem(); } if (m === null && reg[c + 'Inc'] && (reg[c] === undefined || reg[c] === null)) { delete reg[c + 'Inc']; delete reg[c + 'IncPor']; } }
-  reg.obs = $('#qobs').value.trim(); reg.por = ant && ant.por ? ant.por : quem(); reg.em = ant && ant.em ? ant.em : U.agoraISO(); if (ant && ant.por) { reg.corr = (ant.corr || []).concat([{ em: U.agoraISO(), por: quem() }]); }
-  await S.salvar('qual', reg); await S.registrar(ant && ant.por ? 'correcao' : 'qualidade', quem(), `qualidade ${ETAS[n - 1]} ${U.fmtDM(dia)}${ant && ant.por ? ' (alterada)' : ''}`);
-  toast(`ETA ${n} gravada.`); ir(`#/qualidade/${n}/${dia}`);
+  reg.obs = $('#qobs').value.trim(); reg.por = ant && ant.por ? ant.por : quem(); reg.em = ant && ant.em ? ant.em : U.agoraISO(); // (09/12, Bruno) qualidade da água das ETAs: sem rastreabilidade – alterações não ficam registradas
+  await S.salvar('qual', reg);
+  toast(`ETA ${n} gravada.`); ir(`#/qualidade/${n}/${dia}`); if (qualRestrita(n)) render();
 }
 function telaQualResultado(n, dia) {
   const id = `${n}|${dia}`; const q = S.get('qual', id) || {}; const dd = n === 1 ? Diaria.get(dia) || {} : null;
@@ -790,24 +928,27 @@ function telaQualResultado(n, dia) {
   const nomes = { s_col: 'Saída do reservatório – coliformes totais', s_ecoli: 'Saída do reservatório – E. coli', r_col: 'Rede – coliformes totais', r_ecoli: 'Rede – E. coli' };
   const linhas = MICRO.map((c) => { const f = fonte(c); const inc = f.r[f.k + 'Inc']; const v = App.ql.micro[c]; const auto = f.r[f.k + 'Auto'];
     if (!inc && (v === null || v === undefined)) return '';
-    const bt = (val, txt) => { const on = String(v ?? '') === val; const cor = val === '0' ? '#1E6B3A' : '#B42318'; return `<button type="button" data-acao="qres" data-c="${c}" data-v="${val}" aria-pressed="${on}" style="height:54px;border-radius:12px;border:3px solid ${on ? cor : '#DCE3EE'};background:${on ? cor : '#FFFFFF'};color:${on ? '#FFFFFF' : '#1B2A44'};font-family:Inter,sans-serif;font-size:17px;font-weight:800;cursor:pointer">${txt}</button>`; };
-    return `<div style="display:grid;grid-template-columns:1fr 140px 140px;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #EEF2F7"><b style="font-size:16px">${nomes[c]}${auto ? ' <span style="font-size:12px;font-weight:600;color:#4A5A73">(automático – prazo vencido)</span>' : ''}</b>${bt('0', 'A • ausente')}${bt('1', 'P • presente')}</div>`; }).join('');
+    const temRes = v === 0 || v === 1 || v === '0' || v === '1'; const bloq = !temRes && !resLiberado(inc);
+    const bt = (val, txt) => { const on = String(v ?? '') === val; const cor = val === '0' ? '#1E6B3A' : '#B42318';
+      if (bloq) return `<button type="button" data-acao="qres" data-c="${c}" data-v="${val}" data-bloq="${E(txtLibera(inc))}" aria-disabled="true" aria-pressed="false" style="height:54px;border-radius:12px;border:2px dashed #C9D6E8;background:#F3F6FA;color:#9AA8BD;font-family:Inter,sans-serif;font-size:17px;font-weight:800;cursor:not-allowed;white-space:nowrap">${txt}</button>`;
+      return `<button type="button" data-acao="qres" data-c="${c}" data-v="${val}" aria-pressed="${on}" style="height:54px;border-radius:12px;border:3px solid ${on ? cor : '#DCE3EE'};background:${on ? cor : '#FFFFFF'};color:${on ? '#FFFFFF' : '#1B2A44'};font-family:Inter,sans-serif;font-size:17px;font-weight:800;cursor:pointer">${txt}</button>`; };
+    return `<div style="display:grid;grid-template-columns:1fr 140px 140px;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #EEF2F7"><b style="font-size:16px">${nomes[c]}${auto ? ' <span style="font-size:12px;font-weight:600;color:#4A5A73">(automático – prazo vencido)</span>' : ''}${bloq ? `<br><span style="font-size:13px;font-weight:600;color:#7A4B00">⏳ incubando • ${E(txtLibera(inc))}</span>` : ''}</b>${bt('0', 'A • ausente')}${bt('1', 'P • presente')}</div>`; }).join('');
   const fq = []; for (const lado of ['s', 'r']) for (const [k, nm] of QL) { if (k === 'col' || k === 'ecoli') continue; const v = lado === 's' && n === 1 ? eta1Saida(dia)[k] : q[`${lado}_${k}`]; fq.push(`<span style="background:#FFFFFF;border-radius:8px;padding:6px 8px"><b style="color:#1B2A44">${v === null || v === undefined ? '—' : U.fmtNum(v)}</b> ${{ ph: 'pH', turb: 'turb.', cor: 'cor', cl: 'cloro', fl: 'flúor', fe: 'Fe', mn: 'Mn', al: 'Al' }[k]} ${lado === 's' ? 'saída' : 'rede'}</span>`); }
   const incEm = MICRO.map((c) => { const f = fonte(c); return f.r[f.k + 'Inc'] ? { em: f.r[f.k + 'Inc'], por: f.r[f.k + 'IncPor'] } : null; }).filter(Boolean)[0];
   return kTela(kCab('Qualidade da água – resultado de coliformes', `${dataLonga()} • ${E(quem())}`),
     `<main data-form style="flex:1;padding:14px 28px;display:flex;flex-direction:column;gap:12px">
-    ${linhaDiaBusca(dia, `<div style="font-size:14px;color:#7A4B00;background:#FFF1D6;border-radius:10px;padding:8px 12px;font-weight:600">Resultados de ${U.fmtDM(dia)}: lançar até ${U.fmtDM(prazo)} (48 h após a coleta) • depois fica ausente automaticamente</div>`, 'depois')}
-    ${etaBotoes(n, dia, 'res')}
+    ${qualRestrita(n) ? `<div style="font-size:14px;color:#7A4B00;background:#FFF1D6;border-radius:10px;padding:8px 12px;font-weight:600">Coleta de ${U.fmtDM(dia)}: lançar o resultado até ${U.fmtDM(prazo)} (48 h após a coleta) • depois fica ausente automaticamente</div>` : `${linhaDiaBusca(dia, `<div style="font-size:14px;color:#7A4B00;background:#FFF1D6;border-radius:10px;padding:8px 12px;font-weight:600">Resultados de ${U.fmtDM(dia)}: lançar até ${U.fmtDM(prazo)} (48 h após a coleta) • depois fica ausente automaticamente</div>`, 'depois')}
+    ${etaBotoes(n, dia, 'res')}`}
     <section style="background:#FFFFFF;border-radius:14px;padding:14px 18px;display:flex;flex-direction:column;gap:10px">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2 style="${KS.h2};font-size:17px">${E(nomeEta(n).toUpperCase())} • COLETA DE ${U.fmtData(dia)}</h2><span style="font-size:13px;color:#4A5A73">${incEm ? `coletada às ${U.fmtHora(incEm.em)}${incEm.por ? ` por ${E(nomeCurto(incEm.por))}` : ''}` : ''}</span></div>
       <h3 style="margin:4px 0 0;font-size:14px;font-weight:800;color:#003D90">RESULTADO DA INCUBAÇÃO</h3>
       ${linhas || '<span style="font-size:14px;color:#4A5A73">Nenhum coliforme incubando nesta coleta.</span>'}
       ${linhas ? `<div style="display:grid;grid-template-columns:200px 1fr;gap:10px;align-items:end"><label style="${LAB}">Hora da leitura<input type="time" id="qrhora" value="${U.agoraHM()}" style="height:50px;border-radius:10px;border:2px solid #C9D6E8;padding:0 12px;font-family:Inter,sans-serif;font-size:21px;font-weight:700;color:#1B2A44;min-width:0;box-sizing:border-box;width:100%"></label></div>` : ''}
     </section>
-    <section style="background:#F7F9FC;border:1px dashed #C9D6E8;border-radius:14px;padding:12px 16px;display:flex;flex-direction:column;gap:6px">
+    ${qualRestrita(n) ? '' : `<section style="background:#F7F9FC;border:1px dashed #C9D6E8;border-radius:14px;padding:12px 16px;display:flex;flex-direction:column;gap:6px">
       <h3 style="margin:0;font-size:14px;font-weight:800;color:#4A5A73">🔒 DEMAIS PARÂMETROS DE ${U.fmtDM(dia)} – fechados (só consulta)</h3>
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;font-size:14px;color:#4A5A73">${fq.join('')}</div>
-    </section>
+    </section>`}
   </main>`, kRod(`#/qualidade/${n}/${U.hoje()}`, linhas ? kBtPri('Gravar resultado') : ''));
 }
 async function salvarQualResultado() {
@@ -817,6 +958,7 @@ async function salvarQualResultado() {
   const id = `${n}|${dia}`; const reg = { ...(S.get('qual', id) || { id, n, dia }) }; const dd = n === 1 ? { ...(Diaria.get(dia) || { id: dia, dia }) } : null;
   for (const c of MICRO) { const alvo = n === 1 && c.startsWith('s_') ? dd : reg; const k = n === 1 && c.startsWith('s_') ? c.slice(2) : c; const v = micro[c];
     if (v === null || v === undefined || String(alvo[k] ?? '') === String(v)) continue;
+    if (!(alvo[k] === 0 || alvo[k] === 1) && !resLiberado(alvo[k + 'Inc'])) continue;
     linhas.push([nomes[c], microTxt(alvo[k] ?? (alvo[k + 'Inc'] ? 'inc' : null)) || '—', { t: microTxt(v), fora: String(v) === '1' }]); mud.push([alvo, k, Number(v), c]); }
   if (!mud.length) return avisar('Marque A • ausente ou P • presente.');
   const pres = mud.some((x) => x[2] === 1);
@@ -824,8 +966,8 @@ async function salvarQualResultado() {
   if (!ok) return;
   for (const [alvo, k, v] of mud) { alvo[k] = v; alvo[k + 'Res'] = em; alvo[k + 'por'] = quem(); }
   if (mud.some((x) => x[0] === reg)) await S.salvar('qual', reg); if (dd && mud.some((x) => x[0] === dd)) await S.salvar('diaria', dd);
-  await S.registrar('lancamento', quem(), `coliformes ${ETAS[n - 1]} coleta ${U.fmtDM(dia)}: ${mud.map((x) => `${nomes[x[3]]} ${x[2] ? 'PRESENTE' : 'ausente'}`).join(', ')} (leitura ${hm})`);
-  toast('Resultado gravado.'); ir(`#/qualidade/${n}/${dia}`);
+  // (09/12) resultado de coliformes: sem registro na rastreabilidade
+  toast('Resultado gravado.'); ir(qualRestrita(n) ? `#/qualidade/${n}` : `#/qualidade/${n}/${dia}`); if (qualRestrita(n)) render();
 }
 
 /* ---------- eventos destas telas ---------- */
@@ -833,7 +975,9 @@ document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-acao]'); if (!b) return; const a = b.dataset.acao;
   if (a === 'qbuscar') return App.qlBuscar && App.qlBuscar();
   if (a === 'qinc') { const c = b.dataset.c; const v = App.ql.micro[c]; if (v === 0 || v === 1 || v === '0' || v === '1') return; App.ql.micro[c] = v === 'inc' ? null : 'inc'; const on = App.ql.micro[c] === 'inc'; b.textContent = on ? 'incubando' : '+ incubando'; b.style.borderColor = '#C9D6E8'; b.style.background = '#FFFFFF'; b.style.color = on ? '#1B2A44' : '#8798B0'; b.style.fontWeight = on ? '700' : '600'; b.setAttribute('aria-pressed', String(on)); App.sujo = true; return; }
+  if (a === 'qres' && b.dataset.bloq) return avisar(`Resultado ainda não liberado: ${b.dataset.bloq}.`);
   if (a === 'qres') { const c = b.dataset.c; App.ql.micro[c] = b.dataset.v; $$(`[data-acao="qres"][data-c="${c}"]`).forEach((x) => { const on = x === b; const cor = x.dataset.v === '0' ? '#1E6B3A' : '#B42318'; x.style.borderColor = on ? cor : '#DCE3EE'; x.style.background = on ? cor : '#FFFFFF'; x.style.color = on ? '#FFFFFF' : '#1B2A44'; x.setAttribute('aria-pressed', String(on)); }); App.sujo = true; return; }
+  if (a === 'micro' && b.dataset.bloq) return avisar(`Resultado ainda não liberado: ${b.dataset.bloq}.`);
   if (a === 'micro') { const c = b.dataset.c; const alvo = rota().nome === 'qualidade' ? App.ql.micro : App.micro; alvo[c] = b.dataset.v; $$(`[data-micro="${c}"] button`).forEach((x) => { x.setAttribute('aria-pressed', String(x === b)); const on = x === b; const cc = MICRO_COR[x.dataset.v]; x.style.border = `2px solid ${on ? cc[0] : '#C9D6E8'}`; x.style.background = on ? cc[1] : '#FFFFFF'; x.style.color = on ? cc[2] : '#1B2A44'; x.style.fontWeight = on ? '800' : '700'; }); App.sujo = true; return; }
   if (a === 'dosagem') return registrarDosagem();
   if (a === 'consumo') return salvarConsumo(false);
@@ -843,12 +987,16 @@ document.addEventListener('click', async (ev) => {
   if (a === 'corrfiltro') { const x = S.get('filtros', b.dataset.id); if (!x) return; App.filtroEd = x.id; App.filtro = x.filtro; $('#fdia').value = x.data; $('#fini').value = x.ini; $('#ffim').value = x.fim; $('[data-campo="fmin"]').value = x.min; pintarEscolha('[data-acao="filtro"]', $(`[data-acao="filtro"][data-f="${x.filtro}"]`), ESC_ON, ESC_OFF); $('#ftit').textContent = `CORRIGIR LAVAGEM – ${U.fmtDM(x.data)} • FILTRO ${U.pad(x.filtro)}`; procFiltro(); $('#ftit').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   if (a === 'flocu') {
     const u = b.dataset.u; App.floc.u = u; pintarEscolha('[data-acao="flocu"]', b, ['3px solid #003D90', '#003D90', '#FFFFFF'], ['3px solid #DCE3EE', '#FFFFFF', '#1B2A44']);
-    const ab = flocAberto(u); App.floc.ed = ab ? ab.id : null; $('#flt').textContent = `${ab ? 'TÉRMINO DO SERVIÇO' : 'REGISTRAR SERVIÇO'} – ${u.toUpperCase()}`;
+    const ab = flocAberto(u); App.floc.ed = ab ? ab.id : null; App.floc.corr = false; $('#flt').textContent = `${ab ? 'TÉRMINO DO SERVIÇO' : 'REGISTRAR SERVIÇO'} – ${u.toUpperCase()}`;
     $('#flini').value = ab ? ab.ini : ''; $('#flfim').value = ''; $('#flobs').value = ab ? ab.obs || '' : ''; App.floc.serv = ab ? ab.servico : null;
     pintarEscolha('[data-acao="flocs"]', ab ? $$('[data-acao="flocs"]').find((x) => x.dataset.s === ab.servico) : null, ['2px solid #003D90', '#003D90', '#FFFFFF'], ['2px solid #DCE3EE', '#FFFFFF', '#1B2A44']); return;
   }
   if (a === 'flocs') { App.floc.serv = b.dataset.s; pintarEscolha('[data-acao="flocs"]', b, ['2px solid #003D90', '#003D90', '#FFFFFF'], ['2px solid #DCE3EE', '#FFFFFF', '#1B2A44']); App.sujo = true; return; }
   if (a === 'salvarfloc') return salvarFloc();
+  if (a === 'corrfloc') { const x = S.get('floc', b.dataset.id); if (!x) return; App.floc = { u: x.unidade, serv: x.servico, ed: x.id, corr: true };
+    pintarEscolha('[data-acao="flocu"]', $$('[data-acao="flocu"]').find((y) => y.dataset.u === x.unidade) || null, ['3px solid #003D90', '#003D90', '#FFFFFF'], ['3px solid #DCE3EE', '#FFFFFF', '#1B2A44']);
+    pintarEscolha('[data-acao="flocs"]', $$('[data-acao="flocs"]').find((y) => y.dataset.s === x.servico) || null, ['2px solid #003D90', '#003D90', '#FFFFFF'], ['2px solid #DCE3EE', '#FFFFFF', '#1B2A44']);
+    $('#flini').value = x.ini || ''; $('#flfim').value = x.fim || ''; $('#flobs').value = x.obs || ''; $('#flt').textContent = `CORRIGIR SERVIÇO – ${U.fmtDM(x.data)} • ${x.unidade.toUpperCase()}`; $('#flt').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   if (a === 'corrbomba') return corrigirBomba(b.dataset.id, b.dataset.t);
   if (a === 'termagora') { $('#flfim').value = U.agoraHM(); return; }
   if (a === 'bomba') return tocarBomba(b.dataset.b);
