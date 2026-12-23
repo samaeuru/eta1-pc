@@ -1,7 +1,7 @@
-/* SAMAE Urussanga – ETA 1 • parâmetros (da ficha REV18 e do MENU do controle) */
+/* SAMAE Urussanga – ETA 1 • parâmetros (da ficha REV20 e do MENU do controle) – (17/12/2026) motobombas do Rio Maior: MB-01 100 cv, MB-02 100 cv, MB-03 40 cv */
 'use strict';
 const CFG = {
- "versaoFicha": "REV18",
+ "versaoFicha": "REV20",
  "equipePadrao": [
   "Leandro Rosa de Almeida",
   "Luis Felipe da Silva da Silveira",
@@ -38,13 +38,13 @@ const CFG = {
  ],
  "bombas": [
   {
-   "nome": "MB-01 (60 cv)",
-   "cv": 60,
+   "nome": "MB-01 (100 cv)",
+   "cv": 100,
    "ls": 20
   },
   {
-   "nome": "MB-02 (40 cv)",
-   "cv": 40,
+   "nome": "MB-02 (100 cv)",
+   "cv": 100,
    "ls": 20
   },
   {
