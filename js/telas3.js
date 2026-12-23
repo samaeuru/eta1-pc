@@ -128,7 +128,7 @@ const IC = {
 // (15/12) menu da administração organizado por assunto
 const ADM_GRUPOS = [['PESSOAS E ESCALA', ['equipe', 'escala', 'horasadm', 'desempenho']], ['CONTROLE E APURAÇÃO', ['rastro', 'inconf', 'conting', 'qualcorr']],
   ['RELATÓRIOS E FICHAS', ['relatorios', 'fimmes']], ['SISTEMA', ['copia', 'trocasenha']]];
-const ADM = [['equipe', 'Equipe', 'servidores, posições do MENU e situação do PIN'], ['rastro', 'Rastreabilidade', 'acessos, pontualidade e ocorrências por servidor'], ['horasadm', 'Horas adicionais', 'controle por servidor e mês • resumo consolidado'],
+const ADM = [['equipe', 'Equipe', 'servidores, posições do MENU e situação do PIN'], ['rastro', 'Rastreabilidade', 'acessos, hora real dos lançamentos e ocorrências por servidor'], ['horasadm', 'Horas adicionais', 'controle por servidor e mês • resumo consolidado'],
   ['escala', 'Horários sem operador', 'escala do mês • horas previstas sem cobertura'], ['conting', 'Liberação de contingência', 'falta de energia ou equipamento parado • lançar dias anteriores'], ['desempenho', 'Desempenho dos servidores', 'indicadores objetivos • classificação do mês e do ano'], ['fimmes', 'Fim do mês', 'conferir e exportar as fichas'],
   ['qualcorr', 'Qualidade da água – correções', 'corrigir análises das ETAs 1 a 10 de qualquer dia'], ['relatorios', 'Relatórios consolidados', 'relatório do dia • fechamento do mês'], ['inconf', 'Relatório de inconformidades', 'fatos registrados por servidor e período • para apuração'],
   ['copia', 'Cópia de segurança', `salvar e restaurar todos os dados do ${APAR}`], ['trocasenha', 'Trocar a senha da administração', 'nova senha e novo código de recuperação']];
@@ -570,11 +570,25 @@ async function contEncerrar(id) {
 }
 
 /* ---------- desempenho ---------- */
-const PESOS = { pont: 25, comp: 25, rot: 15, ent: 15, proc: 10, cond: 10 };
-const IND = [['pont', 'Pontualidade'], ['comp', 'Completude'], ['rot', 'Rotina do turno'], ['ent', 'Entrega do turno'], ['proc', 'Procedimentos'], ['cond', 'Conduta']];
+// (22/12/2026, Bruno) SEM PONTUALIDADE no Desempenho: o operador pode lançar a folha até o fim do turno sem perder nota.
+// Contam a completude (tudo lançado), a rotina, a ENTREGA do turno, os procedimentos e a conduta (ABANDONO de turno desconta 50 cada).
+const PESOS = { comp: 35, rot: 15, ent: 30, proc: 10, cond: 10 };
+const DESC_ABANDONO = 50;
+/* turno ABANDONADO (gravíssima – 22/12/2026): não entregue porque o colega assumiu declarando ausência, ou encerrado pelo sistema
+   com a última atividade do servidor mais de 30 min antes do término previsto. Turno encerrado por contingência não conta. */
+function turnoAbandonado(t) {
+  const e = t.entrega; const ini = t.assumido && t.assumido > t.ini ? t.assumido : t.ini;
+  if (!e) return t.fim < U.agoraISO() && !(Turno.atual() && Turno.atual().id === t.id);
+  if (!e.naoEntregue) return false;
+  const ne = e.naoEntregue; if (!ne.auto) return true;
+  if (Contingencia.sobrepoe(t.fim, e.em)) return false;
+  const ult = ne.ultimaAtividade || Atividade.ultima(t.nome, ini, e.em);
+  return !(ult && U.minEntre(ult, t.fim) <= 30);
+}
+const IND = [['comp', 'Completude'], ['rot', 'Rotina do turno'], ['ent', 'Entrega do turno'], ['proc', 'Procedimentos'], ['cond', 'Conduta']];
 function desempenho(nome, de, ate) {
   const ts = Turno.todos().filter((t) => t.nome === nome && t.ini.slice(0, 10) >= de && t.ini.slice(0, 10) <= ate && t.entrega);
-  let semRE = 0, obr = 0, feitos = 0, pontObr = 0, pontOk = 0, rot = 0, ent = 0, pObr = 0, pOk = 0, sabObr = 0, sabOk = 0, vzObr = 0, vzOk = 0;
+  let semRE = 0, obr = 0, feitos = 0, aband = 0, rot = 0, ent = 0, pObr = 0, pOk = 0, sabObr = 0, sabOk = 0, vzObr = 0, vzOk = 0;
   const entFal = [];
   for (const t of ts) {
     const tt = { ...t, fim: Turno.fimEfetivo(t) };
@@ -582,11 +596,8 @@ function desempenho(nome, de, ate) {
     // turno encerrado automaticamente por causa de uma falha liberada como contingência: fora de "rotina" e "entrega" (09/12)
     const porCont = !!(t.entrega.naoEntregue && t.entrega.naoEntregue.auto && Contingencia.sobrepoe(t.fim < t.entrega.em ? t.fim : t.ini, t.entrega.em)); if (porCont) semRE++;
     obr += rs.length + qs.length + ps.length; feitos += rs.filter((s) => Res.get(s.dia, s.h)).length + qs.filter((s) => Q2.get(s.dia, s.h)).length + ps.filter((p) => Proc.get(p.dia, p.t)).length;
-    // pontualidade (10/12, Bruno) – regra OCULTA, só para avaliação: lançado no horário previsto
-    // reservação até 30 min depois da hora; qualidade 2 em 2 h até 60 min; processo dentro do próprio turno de controle
-    for (const s of rs) { pontObr++; const r = Res.get(s.dia, s.h); if (r && r.em && U.minEntre(Hora.ISO(s.dia, s.h), r.em) <= TOL_RES) pontOk++; }
-    for (const s of qs) { pontObr++; const q = Q2.get(s.dia, s.h); if (q && U.minEntre(Hora.ISO(s.dia, s.h), q.em) <= TOL_Q2H) pontOk++; }
-    for (const p of ps) { pontObr++; const r = Proc.get(p.dia, p.t); if (r && r.em && r.em <= p.janela.fim) pontOk++; }
+    // (22/12) sem pontualidade: a hora real continua só na Rastreabilidade. Abandono de turno desconta na Conduta.
+    if (!porCont && turnoAbandonado(t)) aband++;
     if (!porCont && t.ciencia && t.entrega && !t.entrega.naoEntregue) rot++;
     if (porCont) { /* contingência: fora de rotina e entrega */ } else if (!t.entrega.naoEntregue && !(t.entrega.pend || []).length && !(t.lacuna && t.lacuna.op === 'nao') && (Turno.horasJornada(tt) >= 6 || t.just6h || t.entrega.just)) ent++; else entFal.push(U.fmtDM(t.ini));
     // procedimentos: contagem de estoque do sábado no turno e conferência da dosagem depois da troca de vazão
@@ -594,17 +605,16 @@ function desempenho(nome, de, ate) {
     for (const v of S.lista('vazao')) if (v.em >= t.ini && v.em < tt.fim && v.por === nome) { vzObr++; if (S.lista('dosagem').some((x) => x.em >= v.em && x.em <= tt.fim)) vzOk++; }
   }
   pObr = sabObr + vzObr; pOk = sabOk + vzOk;
-  const confs = 0; // (14/12, Bruno) lançamento em bloco só informativo: não há mais conduta confirmada que desconte
+  // (14/12, Bruno) lançamento em bloco só informativo; (22/12, Bruno) ABANDONO de turno é gravíssimo e desconta na Conduta
   const pc = (a, b) => (b ? Math.round((100 * a) / b) : 100);
-  const ind = { pont: pc(pontOk, pontObr), comp: pc(feitos, obr), rot: pc(rot, ts.length - semRE), ent: pc(ent, ts.length - semRE), proc: pc(pOk, pObr), cond: Math.max(0, 100 - 25 * confs) };
+  const ind = { comp: pc(feitos, obr), rot: pc(rot, ts.length - semRE), ent: pc(ent, ts.length - semRE), proc: pc(pOk, pObr), cond: Math.max(0, 100 - DESC_ABANDONO * aband) };
   const nota = Math.round(Object.entries(PESOS).reduce((s, [k, p]) => s + p * ind[k], 0) / 10) / 10;
   return { nome, turnos: ts.length, ind, nota, det: {
-    pont: `${pontOk} de ${pontObr} lançamentos no horário (reservação até ${TOL_RES} min, qualidade até ${TOL_Q2H} min, processo no turno de controle)`,
-    comp: `${feitos} de ${obr} lançamentos obrigatórios das horas assumidas • horas sem operador da escala não contam`,
+    comp: `${feitos} de ${obr} lançamentos obrigatórios das horas assumidas, feitos até a entrega do turno (lançar no fim do turno não perde nota) • horas sem operador da escala não contam`,
     rot: `${rot} de ${ts.length - semRE} turnos com ciência da rotina no início e entrega da ETA conferida`,
     ent: `${ent} de ${ts.length - semRE} sem pendência, sem lacuna e com 6 h ou mais (ou justificado)${entFal.length ? ` • ${entFal.slice(0, 4).join(', ')}` : ''}`,
     proc: pObr ? `${pOk} de ${pObr} – contagem de sábado ${sabOk} de ${sabObr} no prazo; aviso de troca de vazão respondido ${vzOk} de ${vzObr}` : 'sem procedimentos cobrados no período',
-    cond: confs ? `${confs} conduta${confs > 1 ? 's' : ''} irregular${confs > 1 ? 'es' : ''} confirmada${confs > 1 ? 's' : ''} pela administração: −25 cada • indícios não confirmados não descontam` : 'nenhuma conduta irregular • lançamento em bloco é só informativo e não desconta',
+    cond: aband ? `${aband} ABANDONO${aband > 1 ? 'S' : ''} DE TURNO (gravíssima): −${DESC_ABANDONO} cada` : 'nenhum abandono de turno • lançamento em bloco é só informativo e não desconta',
   } };
 }
 const FAIXA = (n) => (n >= 90 ? ['Excelente', '#E3F1E8', '#14512B'] : n >= 80 ? ['Bom', '#EAF2FF', '#003D90'] : n >= 70 ? ['Regular', '#FFF1D6', '#7A4B00'] : ['Abaixo do esperado', '#FDE8E7', '#B42318']);
@@ -616,8 +626,8 @@ function classificar(de, ate, min) {
   return [...ok, ...fora];
 }
 function tabelaClass(rs, sel, min, base) {
-  const cab = ['Pos.', 'Servidor', 'Turn.', 'Pont.', 'Compl.', 'Rotina', 'Entr.', 'Proc.', 'Cond.', 'Nota', 'Faixa'].map((c) => celT(c, T_CAB)).join('');
-  return `<div style="display:grid;grid-template-columns:38px minmax(0,2.5fr) 46px repeat(6,minmax(0,.8fr)) 50px minmax(0,1.3fr);font-size:12.5px;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden">${cab}${rs.map((r) => {
+  const cab = ['Pos.', 'Servidor', 'Turn.', 'Compl.', 'Rotina', 'Entr.', 'Proc.', 'Cond.', 'Nota', 'Faixa'].map((c) => celT(c, T_CAB)).join('');
+  return `<div style="display:grid;grid-template-columns:38px minmax(0,2.5fr) 46px repeat(5,minmax(0,.8fr)) 50px minmax(0,1.3fr);font-size:12.5px;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden">${cab}${rs.map((r) => {
     const s = r.nome === sel; const st = s ? T_SEL : T_LIN; const cls = r.turnos >= min; const [f, bg, c] = cls ? FAIXA(r.nota) : [`mín. ${min}`, '#F3F6FA', '#5C6B82'];
     return `<a href="${base}/${encodeURIComponent(r.nome)}" style="display:contents;color:inherit;text-decoration:none">${celT(cls ? `${r.pos}º` : '—', st + ';font-weight:800')}${celT(`${s ? '› ' : ''}${E(r.nome)}`, st, 'left')}${celT(r.turnos, st)}${IND.map(([k]) => celT(cls ? r.ind[k] : '—', st)).join('')}${celT(cls ? U.fmtNum(r.nota, 1) : '—', st + ';font-weight:800')}${celT(f, `background:${bg};color:${c};font-weight:800`)}</a>`;
   }).join('') || `<span style="grid-column:1 / -1;padding:10px;font-size:14px;color:#4A5A73">Nenhum turno entregue no período.</span>`}</div>`;
@@ -1090,7 +1100,7 @@ ADMR.relatorios = {
 /* ---------- RELATÓRIO DE INCONFORMIDADES (09/12) ----------
    Reúne, por servidor e período, os FATOS registrados automaticamente pelo aparelho, com critérios objetivos e iguais para todos.
    Não faz juízo de culpa: indícios são apontados como indícios; declarações e justificativas do próprio servidor (e de colegas) vão junto. */
-const GRAV = { g: ['Grave', '#7A0E0E'], m: ['Moderada', '#B42318'], l: ['Leve', '#7A4B00'], i: ['Informativa', '#4A5A73'] };
+const GRAV = { x: ['GRAVÍSSIMA', '#4A0000'], g: ['Grave', '#7A0E0E'], m: ['Moderada', '#B42318'], l: ['Leve', '#7A4B00'], i: ['Informativa', '#4A5A73'] };
 const dh = (iso) => (iso ? `${U.fmtDM(iso)} ${U.fmtHora(iso)}` : '—');
 const dhFim = (iso) => (iso ? `${U.fmtDMFim(iso)} ${U.fmtFim(iso)}` : '—'); // término de turno: meia-noite = 24:00
 // valores idênticos em 3 ou mais leituras seguidas do mesmo servidor (qualidade 2 em 2 h e processo)
@@ -1122,16 +1132,16 @@ function inconformidades(nome, de, ate) {
       const perto = ult && U.minEntre(ult, t.fim) <= 30;
       const cont = ne.auto ? Contingencia.sobrepoe(t.fim, e.em) : null;
       if (cont) add(e.em, 'Turno encerrado por contingência', 'i', `Turno ${tTxt(t)} encerrado automaticamente às ${dh(e.em)}, quando o ${APAR} voltou a funcionar: período de contingência ${Contingencia.rotulo(cont)} (${cont.motivo}${cont.txt ? ` – ${cont.txt}` : ''}; ${dh(cont.de)} → ${dh(cont.ate)}), liberado pela administração. Registro informativo – não é falta do servidor.${pend}`, '', `turno ${t.id}`);
-      else if (ne.auto) add(e.em, perto ? 'Turno não entregue (sem a entrega no fim)' : 'Turno não entregue (abandono)', perto ? 'm' : 'g', `Turno ${tTxt(t)} sem entrega e sem extensão do término; encerrado automaticamente pelo sistema às ${dh(e.em)} (${TOL_VENCE_H} h após o término previsto). Última atividade do servidor no ${APAR}: ${dh(ult)}${perto ? ' (até perto do término previsto)' : ` (${U.durTxt(U.minEntre(ult || t.ini, t.fim))} antes do término previsto)`}.${avs.length ? ` Avisos de término no ${APAR}: ${avs.join(', ')}.` : ''}${pend}`, '', `turno ${t.id}`);
-      else add(e.em, 'Turno não entregue (abandono)', 'g', `Turno ${tTxt(t)} encerrado às ${dh(e.em)} quando ${ne.por} assumiu a ETA. ${ne.por} declarou que ${nome} NÃO ESTAVA PRESENTE na ETA e NÃO FEZ a entrega do turno${ne.chegada ? ` (chegada de ${nomeCurto(ne.por)} à ETA às ${U.fmtHora(ne.chegada)})` : ''}. Última atividade do servidor no ${APAR}: ${dh(ult)}.${pend}`, `Declaração de ${ne.por} (ciência às ${U.fmtHora(ne.ciencia)}): "${ne.just}"`, `turno ${t.id}`);
-    } else if (!e && !atual && t.fim < agora) add(t.fim, 'Turno não entregue (abandono)', 'g', `Turno ${tTxt(t)} sem registro de entrega. Última atividade do servidor no ${APAR}: ${dh(Atividade.ultima(nome, ini, agora))}.`, '', `turno ${t.id}`);
+      else if (ne.auto) add(e.em, perto ? 'Turno não entregue (sem a entrega no fim)' : 'Turno não entregue (abandono)', perto ? 'g' : 'x', `Turno ${tTxt(t)} sem entrega e sem extensão do término; encerrado automaticamente pelo sistema às ${dh(e.em)} (${TOL_VENCE_H} h após o término previsto). Última atividade do servidor no ${APAR}: ${dh(ult)}${perto ? ' (até perto do término previsto)' : ` (${U.durTxt(U.minEntre(ult || t.ini, t.fim))} antes do término previsto)`}.${avs.length ? ` Avisos de término no ${APAR}: ${avs.join(', ')}.` : ''}${pend}`, '', `turno ${t.id}`);
+      else add(e.em, 'Turno não entregue (abandono)', 'x', `Turno ${tTxt(t)} encerrado às ${dh(e.em)} quando ${ne.por} assumiu a ETA. ${ne.por} declarou que ${nome} NÃO ESTAVA PRESENTE na ETA e NÃO FEZ a entrega do turno${ne.chegada ? ` (chegada de ${nomeCurto(ne.por)} à ETA às ${U.fmtHora(ne.chegada)})` : ''}. Última atividade do servidor no ${APAR}: ${dh(ult)}.${pend}`, `Declaração de ${ne.por} (ciência às ${U.fmtHora(ne.ciencia)}): "${ne.just}"`, `turno ${t.id}`);
+    } else if (!e && !atual && t.fim < agora) add(t.fim, 'Turno não entregue (abandono)', 'x', `Turno ${tTxt(t)} sem registro de entrega. Última atividade do servidor no ${APAR}: ${dh(Atividade.ultima(nome, ini, agora))}.`, '', `turno ${t.id}`);
     if (e && !e.naoEntregue) {
       if (e.em > U.addHoras(t.fim, 0.5)) add(e.em, 'Entrega após o término previsto', 'l', `Turno ${tTxt(t)} entregue às ${dh(e.em)}, ${U.durTxt(U.minEntre(t.fim, e.em))} depois do término previsto, sem estender o término.`, '', `turno ${t.id}`);
       const contE = (e.pend || []).length ? Contingencia.sobrepoe(ini, e.em) : null;
       if (contE) add(e.em, 'Entrega com pendências em período de contingência', 'i', `Turno ${tTxt(t)} entregue com ${e.pend.length} lançamento(s) não feito(s): ${e.pend.join(', ')} – o turno coincide com o período de contingência ${Contingencia.rotulo(contE)} (${contE.motivo}; ${dh(contE.de)} → ${dh(contE.ate)}). Registro informativo.`, e.justPend ? `Justificativa do servidor: "${e.justPend}"` : '', `turno ${t.id}`);
       else if ((e.pend || []).length) { // (10/12, Bruno) GRAVE quando ficaram pendentes reservação E qualidade 2 em 2 h E processo – indício de que não fez nada e pediu para sair
         const tipos = ['reservação', 'qualidade', 'processo'].filter((k) => e.pend.some((p) => p.startsWith(k + ' '))); const grave = tipos.length === 3;
-        add(e.em, grave ? 'Entrega com pendências em reservação, qualidade e processo' : 'Entrega com lançamentos pendentes', grave ? 'g' : 'm', `Turno ${tTxt(t)} entregue com ${e.pend.length} lançamento(s) obrigatório(s) não feito(s): ${e.pend.join(', ')}.${grave ? ' Ficaram pendentes os três grupos obrigatórios (reservação, qualidade 2 em 2 h e processo e análises).' : ''}`, e.justPend ? `Justificativa do servidor (nova ciência às ${U.fmtHora(e.cienciaPend)}): "${e.justPend}"` : '', `turno ${t.id}`); }
+        add(e.em, grave ? 'Entrega com pendências em reservação, qualidade e processo' : 'Entrega com lançamentos pendentes', 'g', `Turno ${tTxt(t)} entregue com ${e.pend.length} lançamento(s) obrigatório(s) não feito(s): ${e.pend.join(', ')}.${grave ? ' Ficaram pendentes os três grupos obrigatórios (reservação, qualidade 2 em 2 h e processo e análises).' : ''}`, e.justPend ? `Justificativa do servidor (nova ciência às ${U.fmtHora(e.cienciaPend)}): "${e.justPend}"` : '', `turno ${t.id}`); }
     }
     if (Turno.horasJornada(t) < 6 && (e || !atual)) add(e ? e.em : ini, 'Turno abaixo de 6 h', 'l', `Turno ${tTxt(t)} com ${U.fmtNum(Turno.horasJornada(t), 1)} h (término efetivo ${dhFim(Turno.fimEfetivo(t))}).`, t.just6h || (e && e.just) ? `Justificativa: "${t.just6h || e.just}"` : 'Sem justificativa.', `turno ${t.id}`);
     if (t.lacuna && t.lacuna.op === 'nao') add(ini, 'Lacuna entre turnos (não incluída)', 'i', `Ao assumir, optou por não incluir as horas sem responsável de ${dh(t.lacuna.de)} a ${dh(t.lacuna.ate)} (turno anterior: ${t.lacuna.ant || '—'}).`, '', `turno ${t.id}`);
@@ -1144,7 +1154,7 @@ function inconformidades(nome, de, ate) {
   }
   // lançamentos obrigatórios não feitos (agrupados por dia e tipo)
   const fg = {}; for (const f of a.falt) (fg[`${f.tipo}|${f.dia}`] = fg[`${f.tipo}|${f.dia}`] || []).push(f);
-  for (const l of Object.values(fg)) add(l[l.length - 1].ref, 'Lançamento obrigatório não realizado', 'm', `${l[0].tipo === 'Processo' ? `Processo e análises – ${l.map((x) => x.nome).join(', ')}` : `Qualidade 2 em 2 h – ${l.map((x) => Hora.rotulo(x.h)).join(', ')}`} de ${U.fmtDM(l[0].dia)} não lançado(s) nas horas sob sua responsabilidade.`);
+  for (const l of Object.values(fg)) add(l[l.length - 1].ref, 'Lançamento obrigatório não realizado', 'g', `${l[0].tipo === 'Processo' ? `Processo e análises – ${l.map((x) => x.nome).join(', ')}` : `Qualidade 2 em 2 h – ${l.map((x) => Hora.rotulo(x.h)).join(', ')}`} de ${U.fmtDM(l[0].dia)} não lançado(s) nas horas sob sua responsabilidade.`);
   // (10/12, Bruno) lançamento com atraso NÃO é inconformidade (o que conta é a entrega do turno com tudo preenchido)
   // (lançamento em bloco: só informativo, ver Rastreabilidade)
   // (14/12, Bruno) lançamento em bloco é só informativo (Rastreabilidade): não entra como inconformidade
@@ -1164,14 +1174,14 @@ function inconformidades(nome, de, ate) {
 async function relInconf(nome, de, ate, num) {
   const { it, ts } = inconformidades(nome, de, ate); const integ = await Integridade.verificar();
   const cont = {}; for (const x of it) { const k = `${x.grav}|${x.cat}`; cont[k] = (cont[k] || 0) + 1; }
-  const ordem = ['g', 'm', 'l', 'i']; const cats = Object.keys(cont).sort((a, b) => ordem.indexOf(a[0]) - ordem.indexOf(b[0]) || a.localeCompare(b));
+  const ordem = ['x', 'g', 'm', 'l', 'i']; const cats = Object.keys(cont).sort((a, b) => ordem.indexOf(a[0]) - ordem.indexOf(b[0]) || a.localeCompare(b));
   const nG = (g) => it.filter((x) => x.grav === g).length;
   const tsRows = ts.map((t) => { const e = t.entrega; const atual = Turno.atual() && Turno.atual().id === t.id;
-    const sit = e && e.naoEntregue ? `<b class="fora">NÃO ENTREGUE</b> – ${e.naoEntregue.auto ? 'encerrado automaticamente' : `encerrado quando ${E(nomeCurto(e.naoEntregue.por))} assumiu`} ${dh(e.em)}` : e ? `entregue ${dh(e.em)}${e.declaracao ? ' • declaração ✓' : ''}${(e.pend || []).length ? ` • <span class="fora">${e.pend.length} pendência(s)</span>` : ''}` : atual ? 'em andamento' : '<b class="fora">sem entrega</b>';
+    const sit = e && e.naoEntregue ? `<b class="fora">${turnoAbandonado(t) ? 'ABANDONO (GRAVÍSSIMA) – ' : ''}NÃO ENTREGUE</b> – ${e.naoEntregue.auto ? 'encerrado automaticamente' : `encerrado quando ${E(nomeCurto(e.naoEntregue.por))} assumiu`} ${dh(e.em)}` : e ? `entregue ${dh(e.em)}${e.declaracao ? ' • declaração ✓' : ''}${(e.pend || []).length ? ` • <span class="fora">${e.pend.length} pendência(s)</span>` : ''}` : atual ? 'em andamento' : '<b class="fora">sem entrega</b>';
     return `<tr><td>${U.fmtDM(t.ini)}</td><td class="e">${E((t.turnos || []).join(' + '))}</td><td>${dh(t.ini)} → ${dhFim(t.fim)}</td><td>${t.ciencia ? U.fmtHora(t.ciencia.em || t.ini) : '—'}</td><td class="e">${sit}</td><td>${dh(Atividade.ultima(nome, t.assumido && t.assumido > t.ini ? t.assumido : t.ini, e ? e.em : U.agoraISO()))}</td></tr>`; }).join('');
   const corpo = `<div class="rel">
   <h2>1. RESUMO</h2>
-  <div class="kpis"><div><b>${ts.length}</b><span>turnos no período</span></div><div><b class="${nG('g') ? 'fora' : ''}">${nG('g')}</b><span>graves</span></div><div><b class="${nG('m') ? 'fora' : ''}">${nG('m')}</b><span>moderadas</span></div><div><b>${nG('l')} • ${nG('i')}</b><span>leves • informativas</span></div></div>
+  <div class="kpis" style="grid-template-columns:repeat(5,minmax(0,1fr))"><div><b>${ts.length}</b><span>turnos no período</span></div><div><b class="${nG('x') ? 'fora' : ''}">${nG('x')}</b><span>gravíssimas (abandono)</span></div><div><b class="${nG('g') ? 'fora' : ''}">${nG('g')}</b><span>graves</span></div><div><b class="${nG('m') ? 'fora' : ''}">${nG('m')}</b><span>moderadas</span></div><div><b>${nG('l')} • ${nG('i')}</b><span>leves • informativas</span></div></div>
   ${cats.length ? `<table class="rt"><tr><th>Categoria</th><th>Gravidade</th><th>Quantidade</th></tr>${cats.map((k) => { const [g, c] = [k[0], k.slice(2)]; return `<tr><td class="e">${E(c)}</td><td style="color:${GRAV[g][1]};font-weight:700">${GRAV[g][0]}</td><td>${cont[k]}</td></tr>`; }).join('')}</table>` : '<p class="vz">Nenhuma inconformidade registrada no período.</p>'}
   <h2>2. RELAÇÃO CRONOLÓGICA DOS FATOS REGISTRADOS</h2>
   ${it.length ? `<table class="rt"><tr><th>Nº</th><th>Data e hora</th><th>Categoria</th><th>Fato registrado</th><th>Justificativa / declaração</th></tr>${it.map((x, i) => `<tr><td>${i + 1}</td><td>${dh(x.em)}</td><td class="e" style="color:${GRAV[x.grav][1]};font-weight:700">${E(x.cat)}<br><span style="font-weight:600">${GRAV[x.grav][0]}</span></td><td class="e">${E(x.fato)}</td><td class="e">${E(x.decl || '—')}</td></tr>`).join('')}</table>` : '<p class="vz">Sem registros.</p>'}
@@ -1180,10 +1190,10 @@ async function relInconf(nome, de, ate, num) {
   <h2>4. CRITÉRIOS ADOTADOS (iguais para todos os servidores)</h2>
   <ul class="oc">
     <li>Todos os fatos vêm dos registros automáticos do aplicativo da ETA 1 (servidor identificado pelo PIN pessoal; data e hora reais do ${APAR} gravadas em cada lançamento, confirmação, entrada e saída).</li>
-    <li>Lançamentos: reservação, qualidade 2 em 2 h e processo e análises são obrigatórios até a ENTREGA do turno. Lançar depois do horário não é inconformidade; o que não foi lançado aparece como pendência na entrega e conta como lançamento obrigatório não realizado.</li>
+    <li>Lançamentos: reservação, qualidade 2 em 2 h e processo e análises são obrigatórios em todos os turnos e devem estar todos lançados até a ENTREGA do turno. O servidor pode anotar na folha física e lançar no aplicativo até o fim do turno: lançar depois do horário não é inconformidade e não tira nota no Desempenho. O que não foi lançado aparece como pendência na entrega e conta como lançamento obrigatório não realizado (GRAVE).</li>
     <li>Lançamento em bloco (várias leituras de qualidade lançadas em sequência depois do horário, por exemplo transcrição da prancheta) não é inconformidade: aparece só como informação na Rastreabilidade.</li>
-    <li>Turno não entregue: turno assumido e não entregue pelo servidor – encerrado quando um colega assume declarando ausência e falta de entrega (abandono), ou automaticamente ${TOL_VENCE_H} h após o término previsto sem entrega nem extensão, inclusive nos fins de semana e horários sem operador (abandono quando a última atividade ficou mais de 30 min antes do término; sem a entrega no fim quando trabalhou até perto do término). Período sem atividade: mais de 120 min sem nenhum registro do servidor dentro do próprio turno (serviços de lavagem e floculador/decantador contam como atividade); só é inconformidade quando, nesse período, ficou lançamento obrigatório sem fazer.</li>
-    <li>Entrega: exige confirmações e, quando há lançamentos pendentes, justificativa e nova ciência do servidor. Entrega com pendências é moderada; é GRAVE quando ficaram pendentes os três grupos obrigatórios (reservação, qualidade 2 em 2 h e processo e análises). Depois da entrega, as horas do turno ficam travadas: só a administração libera lançamento posterior (e a pendência da entrega continua registrada). Lançamento com atraso pede o motivo na hora.</li>
+    <li>Turno não entregue: turno assumido e não entregue pelo servidor. ABANDONO de turno é GRAVÍSSIMA; não entregar o turno tendo trabalhado até perto do término é GRAVE. O turno é encerrado quando um colega assume declarando ausência e falta de entrega (abandono), ou automaticamente ${TOL_VENCE_H} h após o término previsto sem entrega nem extensão, inclusive nos fins de semana e horários sem operador (abandono quando a última atividade ficou mais de 30 min antes do término; sem a entrega no fim quando trabalhou até perto do término). Período sem atividade: mais de 120 min sem nenhum registro do servidor dentro do próprio turno (serviços de lavagem e floculador/decantador contam como atividade); só é inconformidade quando, nesse período, ficou lançamento obrigatório sem fazer.</li>
+    <li>Entrega: exige confirmações e, quando há lançamentos pendentes, justificativa e nova ciência do servidor. Entrega com lançamentos pendentes é GRAVE (com destaque quando ficaram pendentes os três grupos obrigatórios: reservação, qualidade 2 em 2 h e processo e análises). Depois da entrega, as horas do turno ficam travadas: só a administração libera lançamento posterior (e a pendência da entrega continua registrada). Lançamento depois do horário não pede motivo.</li>
     <li>Contingência: período de falta de energia ou equipamento parado, liberado pela administração com senha, período e motivo (o aplicativo confere se houve atividade no período). Nesse período não há atraso, pendência nem período sem atividade; os lançamentos feitos depois pelo "Dia da rotina" ficam marcados como de contingência; turno encerrado automaticamente por causa da falha é informativo.</li>
     <li>Horários sem operador previstos na escala não geram falta. Justificativas e declarações do servidor e de colegas são transcritas sem alteração.</li>
   </ul>

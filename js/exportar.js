@@ -1,4 +1,4 @@
-/* Gera os arquivos do mês no modelo REV18 (mesmas abas e células – ver "mapeamento-ficha-eta1-app"):
+/* Gera os arquivos do mês no modelo REV20 (mesmas abas e células – ver "mapeamento-ficha-eta1-app"):
    FICHAS_DIGITAIS_OPERACIONAL_ETA1.xlsx (+ abas RASTREABILIDADE e TURNOS, ignoradas pelo importador)
    FICHAS_DIGITAIS_QUALIDADE_ETAs.xlsx */
 'use strict';
@@ -75,7 +75,7 @@ const Ficha = {
       if (l > 414) break; const A = 'RECALQUE RIO MAIOR';
       put(A, `B${l}`, { n: Ficha.serial(r.ligou) }); put(A, `D${l}`, { n: Ficha.frac(r.ligou.slice(11, 16)) });
       if (r.desligou) { put(A, `E${l}`, { n: Ficha.frac(r.desligou.slice(11, 16)) }); if (r.desligou.slice(0, 10) !== r.ligou.slice(0, 10)) put(A, `F${l}`, { n: Ficha.serial(r.desligou) }); }
-      put(A, `G${l}`, { s: r.bomba }); const nm = Ficha.nomeEquipe(r.por); if (nm) put(A, `H${l}`, { s: nm }); put(A, `I${l}`, Ficha.txt(r.obs)); l++; cont.rec++;
+      put(A, `G${l}`, { s: (CFG.bombas.find((b) => b.nome.split(' ')[0] === String(r.bomba).split(' ')[0]) || { nome: r.bomba }).nome }); /* nome atual do MENU (REV19) */ const nm = Ficha.nomeEquipe(r.por); if (nm) put(A, `H${l}`, { s: nm }); put(A, `I${l}`, Ficha.txt(r.obs)); l++; cont.rec++;
     }
     return { up, cont };
   },
@@ -128,7 +128,7 @@ const Ficha = {
     const L = [['Dia', 'Servidor', 'Turnos', 'Início', 'Término previsto', 'Entrega', 'Horas', 'Ciência', 'Pendências na entrega', 'Inconformidades / justificativas']];
     for (const t of Turno.todos()) if (t.ini.startsWith(String(ano))) {
       const inc = [t.just6h ? `turno < 6 h: ${t.just6h}` : '', t.lacuna ? `lacuna ${U.fmtHora(t.lacuna.de)}–${U.fmtHora(t.lacuna.ate)} (${t.lacuna.op === 'incluir' ? 'incluída' : 'não incluída'})` : '', t.entrega && t.entrega.just ? `entrega < 6 h: ${t.entrega.just}` : '', t.entrega && t.entrega.justPend ? `pendências justificadas na entrega: ${t.entrega.justPend} (ciência ${U.fmtHora(t.entrega.cienciaPend)})` : '', t.entrega && t.entrega.naoEntregue ? `TURNO NÃO ENTREGUE – encerrado quando ${t.entrega.naoEntregue.por} assumiu${t.entrega.naoEntregue.ausente ? ` e declarou que ${t.nome} não estava presente e não fez a entrega (chegada ${U.fmtHora(t.entrega.naoEntregue.chegada)}; última atividade ${t.entrega.naoEntregue.ultimaAtividade ? U.fmtHora(t.entrega.naoEntregue.ultimaAtividade) : 'nenhuma'})` : ''}: ${t.entrega.naoEntregue.just}` : '', t.semEntregaDe ? `assumiu sem a entrega do turno de ${t.semEntregaDe.nome}: ${t.semEntregaDe.just}` : ''].filter(Boolean).join(' • ');
-      L.push([U.fmtData(t.ini), t.nome, t.turnos.join(' + '), `${U.fmtDM(t.ini)} ${U.fmtHora(t.ini)}`, `${U.fmtDMFim(t.fim)} ${U.fmtFim(t.fim)}`, t.entrega ? `${t.entrega.naoEntregue ? 'NÃO ENTREGUE – encerrado ' : ''}${U.fmtDM(t.entrega.em)} ${U.fmtHora(t.entrega.em)}` : 'NÃO ENTREGOU', U.fmtNum(Turno.horasJornada(t), 1), t.ciencia ? U.fmtHora(t.ciencia.em) : '', t.entrega ? (t.entrega.pend || []).join(', ') : '', inc]);
+      L.push([U.fmtData(t.ini), t.nome, t.turnos.join(' + '), `${U.fmtDM(t.ini)} ${U.fmtHora(t.ini)}`, `${U.fmtDMFim(t.fim)} ${U.fmtFim(t.fim)}`, t.entrega ? `${t.entrega.naoEntregue ? (typeof turnoAbandonado === 'function' && turnoAbandonado(t) ? 'ABANDONO (GRAVÍSSIMA) – NÃO ENTREGUE – encerrado ' : 'NÃO ENTREGUE – encerrado ') : ''}${U.fmtDM(t.entrega.em)} ${U.fmtHora(t.entrega.em)}` : 'NÃO ENTREGOU', U.fmtNum(Turno.horasJornada(t), 1), t.ciencia ? U.fmtHora(t.ciencia.em) : '', t.entrega ? (t.entrega.pend || []).join(', ') : '', inc]);
     }
     return Ficha.abaSimples(L, [12, 30, 22, 14, 16, 16, 8, 10, 60, 60]);
   },

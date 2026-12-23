@@ -79,6 +79,15 @@ const kBtPri = (txt, acao = 'salvar', id = '') => `<button type="button" data-ac
 const kNumCampo = (v) => (v === undefined || v === null || v === '' || isNaN(v) ? '' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: 3, useGrouping: false }));
 const kInp = (campo, val, st = '') => `<input data-campo="${campo}" inputmode="decimal" autocomplete="off" value="${E(kNumCampo(val))}" style="${KS.inp};${st}">`;
 // quantidades em kg (estoque): aceita ponto de milhar (1.250 = 1250)
+// (16/12/2026, Bruno) números só com VÍRGULA: ao digitar (ou colar), o ponto vira vírgula na hora – o que aparece é o que é gravado.
+// Contagem de estoque em kg (campos e_*): o ponto é separador de milhar e é apenas retirado (1.200 → 1200).
+document.addEventListener('input', (ev) => {
+  const el = ev.target; if (!el || el.tagName !== 'INPUT' || !el.dataset || !el.dataset.campo || !el.value.includes('.')) return;
+  const kg = el.dataset.campo.startsWith('e_') && !['e_cheios', 'e_uso', 'e_vazios'].includes(el.dataset.campo);
+  const p = el.selectionStart, antes = el.value.slice(0, p == null ? el.value.length : p);
+  el.value = kg ? el.value.replace(/\./g, '') : el.value.replace(/\./g, ',');
+  const np = kg ? antes.replace(/\./g, '').length : antes.length; try { el.setSelectionRange(np, np); } catch (e) { /* campo sem cursor */ }
+}, true);
 const kNumKg = (txt) => { const s = String(txt || '').trim(); return /^\d{1,3}(\.\d{3})+$/.test(s) ? Number(s.replace(/\./g, '')) : U.num(s); };
 function kSelect(id, opcoes, st = '') { return `<span style="position:relative;display:block"><select id="${id}" style="${KS.sel};${st}">${opcoes}</select>${kCaret()}</span>`; }
 const kCred = () => `<footer class="pc-esconde" style="padding:6px 24px 12px;font-size:12px;color:#5C6B82;text-align:center">© 2026 SAMAE Urussanga • Desenvolvido por Bruno Zanoni Coelho • <b style="font-weight:700;color:#4A5A73">${versaoTxt()}</b></footer>`;

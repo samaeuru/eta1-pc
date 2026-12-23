@@ -1,8 +1,8 @@
 /* SAMAE Urussanga – ETA 1 • telas (base: entrada, PIN, início do turno, painel, reservação) */
 'use strict';
 
-const VERSAO = '1.0.3';
-const VERSAO_DATA = '15/12/2026'; // data da versão – muda junto com VERSAO e o cache do sw.js a cada atualização
+const VERSAO = '1.0.6';
+const VERSAO_DATA = '22/12/2026'; // data da versão – muda junto com VERSAO e o cache do sw.js a cada atualização
 const versaoTxt = () => `aplicativo ${typeof PC !== 'undefined' && PC ? 'PC ' : ''}versão ${VERSAO} • ${VERSAO_DATA}`;
 const App = { sujo: false, salvarAtual: null, pin: '', pin1: '', etapaPin: 1, ultimoUso: Date.now() };
 const $ = (s, el = document) => el.querySelector(s);

@@ -1,5 +1,5 @@
 // (10/12, Bruno) sem o conceito de "atraso" para o operador: sem roxo, sem motivo do atraso, sem "lançamento com atraso" no relatório.
-// A pontualidade continua OCULTA, só no Desempenho (avaliação).
+// (22/12/2026, Bruno) pontualidade RETIRADA do Desempenho: o operador pode lançar a folha até o fim do turno sem perder nota.
 const SEM_ATRASO = true;
 /* SAMAE Urussanga – ETA 1 • telas de lançamento (qualidade 2/2 h, processo, produtos, filtros, floculador, recalque, horas, entrega, tabelas, qualidade ETAs 1–10) */
 'use strict';
@@ -471,6 +471,9 @@ async function salvarFloc() {
 }
 
 /* ---------- 9 · Recalque Rio Maior (um toque, desfazer 60 s) – quadro 9 ---------- */
+// (16/12/2026) a bomba é identificada pelo CÓDIGO (MB-02), não pelo nome inteiro: um acionamento gravado como "MB-02 (40 cv)" continua sendo a MB-02 (100 cv); idem MB-01 (60→100 cv) e MB-03 (100→40 cv) na REV20
+const codBomba = (n) => String(n || '').split(' ')[0];
+const mesmaBomba = (a, b) => codBomba(a) === codBomba(b);
 function eventosBombas(dias = 7) {
   const lim = U.addHoras(U.agoraISO(), -24 * dias); const ev = [];
   for (const x of S.lista('recalque')) { if (x.ligou >= lim) ev.push({ em: x.ligou, r: x, tipo: 'lig' }); if (x.desligou && x.desligou >= lim) ev.push({ em: x.desligou, r: x, tipo: 'des' }); }
@@ -481,8 +484,8 @@ ROTAS.recalque = {
     const regs = S.lista('recalque').sort((a, b) => b.ligou.localeCompare(a.ligou)); const mes = U.hoje().slice(0, 7); const agora = U.agoraISO();
     const card = (b) => {
       const [nm, cv] = [b.nome.split(' ')[0], (b.nome.match(/\(([^)]*)\)/) || [, ''])[1]];
-      const lig = regs.find((x) => x.bomba === b.nome && !x.desligou); const ult = regs.find((x) => x.bomba === b.nome && x.desligou);
-      const horasMes = regs.filter((x) => x.bomba === b.nome && (x.desligou || agora) >= `${mes}-01`).reduce((s, x) => { const ini = x.ligou < `${mes}-01T00:00:00` ? `${mes}-01T00:00:00` : x.ligou; return s + Math.max(0, U.minEntre(ini, x.desligou || agora)) / 60; }, 0);
+      const lig = regs.find((x) => mesmaBomba(x.bomba, b.nome) && !x.desligou); const ult = regs.find((x) => mesmaBomba(x.bomba, b.nome) && x.desligou);
+      const horasMes = regs.filter((x) => mesmaBomba(x.bomba, b.nome) && (x.desligou || agora) >= `${mes}-01`).reduce((s, x) => { const ini = x.ligou < `${mes}-01T00:00:00` ? `${mes}-01T00:00:00` : x.ligou; return s + Math.max(0, U.minEntre(ini, x.desligou || agora)) / 60; }, 0);
       const st = lig ? ['● LIGADA', '#1E6B3A', '#FFFFFF', '#2E8B57', '#F1F9F4', '#14512B', 'DESLIGAR', '#B42318'] : ['○ DESLIGADA', '#EEF2F7', '#4A5A73', '#DCE3EE', '#FFFFFF', '#4A5A73', 'LIGAR', '#1E6B3A'];
       const tempo = lig ? `há ${U.durTxt(U.minEntre(lig.ligou, agora)).replace(/ \d+ min$/, '')}` : ult ? `parada há ${U.durTxt(U.minEntre(ult.desligou, agora)).replace(/ \d+ h$| \d+ min$/, '')}` : 'sem registro';
       const desde = lig ? `Ligada ${U.minEntre(lig.ligou, agora) < 2 ? 'agora' : U.fmtDM(lig.ligou)} ${U.fmtHora(lig.ligou)} • ${E(nomeCurto(lig.por))}` : ult ? `Desligada ${U.fmtDM(ult.desligou)} ${U.fmtHora(ult.desligou)} • ${E(nomeCurto(ult.porDesl || ult.por))}` : '&nbsp;';
@@ -512,7 +515,7 @@ ROTAS.recalque = {
   },
 };
 async function tocarBomba(nome) {
-  const lig = S.lista('recalque').find((x) => x.bomba === nome && !x.desligou); let desf, txt;
+  const lig = S.lista('recalque').find((x) => mesmaBomba(x.bomba, nome) && !x.desligou); let desf, txt;
   if (lig) { lig.desligou = U.agoraISO(); lig.porDesl = quem(); await S.salvar('recalque', lig); await S.registrar('recalque', quem(), `${nome} DESLIGADA`); txt = `${nome.split(' ')[0]} desligada às ${U.fmtHora(lig.desligou)}`; desf = async () => { delete lig.desligou; delete lig.porDesl; await S.salvar('recalque', lig); await S.registrar('correcao', quem(), `${nome}: desligamento desfeito`); }; }
   else { const r = { id: U.uid(), bomba: nome, ligou: U.agoraISO(), por: quem() }; await S.salvar('recalque', r); await S.registrar('recalque', quem(), `${nome} LIGADA`); txt = `${nome.split(' ')[0]} ligada às ${U.fmtHora(r.ligou)}`; desf = async () => { await S.apagar('recalque', r.id); await S.registrar('correcao', quem(), `${nome}: acionamento desfeito`); }; }
   render(); setTimeout(() => { const el = $('#desfazer'); if (!el) return; App.desfazer = desf; let s = 60;
